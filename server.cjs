@@ -4,7 +4,7 @@ const { spawn, execFile } = require('child_process');
 const { syncWith, syncReports, sessionFromCookies, courseLanguage } = require('./sync.cjs');
 const { getSchoolCookies } = require('./edge-auth.cjs');
 
-const PORT = 4723;
+const PORT = +process.env.SCHOOLOS_PORT || 4723;
 const ROOT = __dirname;
 const DATA = path.join(ROOT, 'data.json');
 const STATE = path.join(ROOT, 'state.json');
@@ -266,7 +266,7 @@ function summaryPrompt(rec, data) {
     if (r.kind === 'primary') return head + '\n' + (r.notes || []).map(n => `- ${n.section} (${n.label}): ${n.text}`).join('\n');
     return head + '\n' + (r.subjects || []).map(s => `- ${s.name} — ${s.teacher || 'teacher ?'} — ${fmtGrades(r, s)}${s.comment ? ' — "' + s.comment + '"' : ''}`).join('\n');
   }).join('\n\n');
-  return `Below are all of a student's school reports at the European School Luxembourg II, oldest first: primary school (P1-P5, skill ratings "+" to "++++" with written remarks) and secondary school (S1-S5). In secondary, semester reports give A (class work), B (exam) and the year mark; interim (autumn/spring) reports give one mark. From S4 marks are 0-10 (pass 5); in S1-S3 marks are letters A (best) to FX (fail). Comments are in German, English or French.
+  return `Below are all of a student's school reports at the European School Luxembourg II, oldest first: primary school (P1-P5, skill ratings "+" to "++++" with written remarks) and secondary school (S1-S7). In secondary, semester reports give A (class work), B (exam) and the year mark; interim (autumn/spring) reports give one mark. From S4 marks are 0-10 (pass 5); in S1-S3 marks are letters A (best) to FX (fail). Comments are in German, English or French.
 
 The student is ${data?.studentFull || 'the student'}, now in ${data?.className || 'S5'}. Write a summary FOR THE STUDENT of what their teachers have thought of them over the years. Be honest and specific, warm but not flattering. Include:
 1. A short overall portrait (3-4 sentences): what teachers consistently say.
@@ -331,7 +331,9 @@ function scanApps(force) {
       try {
         const list = JSON.parse(out).map(a => ({ ...a, id: require('crypto').createHash('sha1').update(a.path.toLowerCase()).digest('hex').slice(0, 12) }));
         list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-        apps = { at: Date.now(), list };
+        // SCHOOLOS_APPS_ONLY="Google Chrome,Steam": show only these (used for the demo screenshots)
+        const only = (process.env.SCHOOLOS_APPS_ONLY || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+        apps = { at: Date.now(), list: only.length ? list.filter(a => only.includes(a.name.toLowerCase())) : list };
       } catch (e) { log('app scan parse failed: ' + e.message); }
       resolve(apps.list);
     });

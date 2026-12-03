@@ -4,11 +4,15 @@
 
 SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It keeps your homework, tests, grades and every past term report in one fullscreen app that starts with Windows. It also has AI study guides, your desktop apps and a big clock.
 
+![SchoolOS overview](docs/screenshots/overview.png)
+
+<sub>Screenshots use a made-up demo student. No real grades or names.</sub>
+
 ## Download
 
 **[⬇ Download SchoolOS-Setup.exe](../../releases/latest)** (Windows 10/11, about 40 MB)
 
-1. Run `SchoolOS-Setup.exe`. Windows may show *"Windows protected your PC"* because the installer isn't code-signed. Click **More info → Run anyway**.
+1. Run `SchoolOS-Setup.exe`. Windows may show *"Windows protected your PC"*. Click **More info → Run anyway** ([why?](#why-does-windows-warn-me)).
 2. Pick your options (start with Windows, desktop shortcut, morning sync) and click **Install**. No administrator rights are needed.
 3. SchoolOS opens and walks you through setup:
    - **Your name**: what SchoolOS greets you with.
@@ -30,12 +34,27 @@ SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It
 
 Keyboard: **1–7** switches tabs, **F11** leaves or enters fullscreen, **Esc** closes a panel.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Assignments](docs/screenshots/assignments.png) | ![Records](docs/screenshots/records.png) |
+| **Assignments** with your teacher's instructions | **Records**: every term report and an AI summary |
+| ![Liquid Glass theme](docs/screenshots/theme-liquid-glass.png) | ![Customization](docs/screenshots/customization.png) |
+| The **Liquid Glass** theme | **Customization**: themes, fonts, layout and clock |
+| ![Calendar](docs/screenshots/calendar.png) | ![First-run setup](docs/screenshots/setup.png) |
+| **Calendar** | **First-run setup** |
+
 ## Privacy
 
 - **Your password is never seen or stored.** You sign in on the school's own page. SchoolOS keeps only the signed-in MySchool session, in a private Edge profile on your PC.
 - **Everything stays on your computer.** There is no SchoolOS server and no account. Your grades and reports are saved only in the install folder (`%LOCALAPPDATA%\Programs\SchoolOS`).
 - **AI is optional.** When you ask for a study guide, the assignment details are sent to Claude (Anthropic), either through your own Claude app or your own API key. Nothing is sent otherwise.
 - Opening an assignment's details marks it as read in MySchool. SchoolOS marks it as unread again straight after.
+
+## Why does Windows warn me?
+
+Windows SmartScreen shows *"Windows protected your PC · Unknown publisher"* for any new program that isn't signed with a paid code-signing certificate and hasn't been downloaded by many people yet. It doesn't mean a virus was found. SchoolOS is open source: you can read every line here or [build the installer yourself](#build-from-source). The warning goes away as more people download it, or once the installer is code-signed.
 
 ## Uninstall
 
