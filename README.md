@@ -24,15 +24,17 @@ SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It
 
 | | |
 |---|---|
-| **Overview** | What's due next, your recent grades, a trend chart, your desktop apps and a big clock |
+| **Overview** | Widgets you can arrange: today's timetable, next lesson, next test, study plan, weather, to-do, focus timer, music controls. Plus what's due, recent grades, your desktop apps and a big clock |
 | **Assignments** | Every task and test with your teacher's own instructions from MySchool |
-| **Grades** | All marks per subject |
-| **Records** | Every term report since P1, parsed into one table, plus an AI summary of what your teachers wrote about you over the years |
-| **Calendar** | Your deadlines by month |
-| **AI** | Learning PDFs and task help written for a specific test, based on your course syllabus and recent lessons, with a live preview while it writes |
-| **Settings** | Themes (Midnight, Liquid Glass, Milky, Opaque, Outline, Aurora), accent colour, fonts, text size and weight, layout, density, app panels, clock |
+| **Grades** | All marks per subject, a "what do I need on the next test?" calculator and a European Bac estimate |
+| **Records** | Every term report since P1, parsed into one table, an AI summary of what your teachers wrote about you over the years, and a shareable year-in-review card |
+| **Calendar** | Your deadlines by month, a week view with your timetable, and an automatic revision plan before every test |
+| **AI** | Learning PDFs and task help written for a specific test, based on your course syllabus and recent lessons, with a live preview while it writes. Flashcards with spaced repetition, and practice tests that Claude marks |
+| **Settings** | Themes (Midnight, Liquid Glass, Milky, Opaque, Outline, Aurora), accent colour, fonts, text size and weight, layout, density, app panels, clock, wallpapers, lock screen, notifications, automatic updates and your school |
 
-Keyboard: **1–7** switches tabs, **F11** leaves or enters fullscreen, **Esc** closes a panel.
+Also: **Windows notifications** for new grades, new homework and what's due tomorrow · **Focus mode** (Pomodoro timer) · a **lock screen** after you've been away · **automatic updates** from GitHub · works for **every European School** that uses MySchool.
+
+Keyboard: **Ctrl+Space** (or Ctrl+K) finds anything, **1–7** switches tabs, **F11** leaves or enters fullscreen, **Esc** closes a panel.
 
 ## Screenshots
 
@@ -77,10 +79,11 @@ This creates `dist\SchoolOS-Setup.exe`. Without building, you can also run the s
 | File | Role |
 |---|---|
 | `server.cjs` | Local web server on `127.0.0.1:4723` (local only): API, sync scheduling, AI jobs |
-| `sync.cjs` | Talks to MySchool: courses, assignments, grades, course diary, exercise details, term reports |
+| `sync.cjs` | Talks to MySchool: courses, assignments, grades, course diary, exercise details, timetable (iCal), term reports |
+| `extras.cjs` | Windows notifications, auto-update, flashcards, practice tests, wallpaper, media keys |
 | `edge-auth.cjs` | Opens the school sign-in page in Edge (DevTools protocol) and keeps the session cookies |
 | `reports.cjs`, `pdftext.cjs` | Reads the term-report PDFs (interim, semester and primary layouts) |
-| `app/index.html` | The whole interface (no framework) |
+| `app/index.html`, `app/extras.js` | The interface (no framework) |
 | `launcher/SchoolOS.cs` | `SchoolOS.exe`: starts the server and opens the fullscreen app window |
 | `launcher/appscan.cs` | Lists your desktop shortcuts and their icons for the app panels |
 | `installer/Setup.cs` | The installer and uninstaller |

@@ -158,11 +158,41 @@ async function syncWith(s, log = () => {}) {
   log('Reading exercise instructions…');
   try { await addExerciseDetails(s, assignments, courses); } catch (e) { log('Exercise details skipped: ' + e.message); }
 
+  // the timetable: MySchool's own iCal feed behind the "My Schedule" page
+  log('Reading your timetable…');
+  let tt = { lessons: [], school: '' };
+  try { tt = await syncTimetable(s); } catch (e) { log('Timetable skipped: ' + e.message); }
+
   log('Done.');
   return {
-    student: studentFull.split(/\s+/)[0] || 'Student', studentFull, school: 'Luxembourg II', className: classInfo.className || '', classTeacher: classInfo.classTeacher || '',
+    student: studentFull.split(/\s+/)[0] || 'Student', studentFull, school: tt.school || 'Luxembourg II', timetable: tt.lessons, className: classInfo.className || '', classTeacher: classInfo.classTeacher || '',
     gradeMax: 10, updated: new Date().toISOString(), courses, assignments, grades, diary
   };
+}
+
+// Lessons for the school year from the iCal link on "My Schedule". Lesson events have the course code as
+// their title (e.g. S5PHYDEA); the other events (exercises) are already covered by the assignments.
+async function syncTimetable(s) {
+  const page = await s.req('/content/studentui/calendar_for_students.php');
+  const school = ((text(page.text).match(/([A-Z][\w .'-]{2,40}?)\s+Year\s+20\d\d-\d\d/) || [])[1] || '').trim();
+  const href = (page.text.match(/href="([^"]*schedule_ical\.php[^"]*)"/) || [])[1];
+  if (!href) return { lessons: [], school };
+  const ics = await s.req(decode(href));
+  return { lessons: parseIcs(ics.text), school };
+}
+function parseIcs(ics) {
+  const when = v => {
+    const m = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/); if (!m) return null;
+    return new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] ? 'Z' : ''}`).toISOString();
+  };
+  const out = [];
+  for (const block of ics.replace(/\r?\n[ \t]/g, '').split('BEGIN:VEVENT').slice(1)) {
+    const f = k => ((block.match(new RegExp('^' + k + '(?:;[^:\\r\\n]*)?:(.*)$', 'm')) || [])[1] || '').trim();
+    if (!/-Course-/.test(f('UID')) || /CANCELLED/i.test(f('STATUS'))) continue;
+    const start = when(f('DTSTART')), end = when(f('DTEND'));
+    if (start && end) out.push({ course: f('SUMMARY'), room: f('LOCATION').replace(/\\,/g, ','), start, end });
+  }
+  return out.sort((a, b) => a.start.localeCompare(b.start));
 }
 
 const AJAX = { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' };
@@ -230,4 +260,4 @@ async function sessionFromCookies(cookies) {
   return s;
 }
 
-module.exports = { sync, syncWith, syncReports, sessionFromCookies, subjectName, courseLanguage, hash };
+module.exports = { parseIcs, syncTimetable, sync, syncWith, syncReports, sessionFromCookies, subjectName, courseLanguage, hash };

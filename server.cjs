@@ -66,7 +66,9 @@ async function runSync(reason, interactive = false) {
         const knownG = new Set((old.grades || []).map(g => g.id + g.grade));
         data.grades.forEach(g => { if (!knownG.has(g.id + g.grade)) g.isNew = true; });
       }
+      if (!data.timetable?.length && old?.timetable?.length) data.timetable = old.timetable; // keep the timetable if it could not be read this time
       writeJSON(DATA, data);
+      if (old && old.diary?.length) try { X.afterSync(data); } catch (e) { log('notify failed: ' + e.message); }
       state.lastSync = data.updated; state.lastError = null; saveState();
       log(`sync ok: ${data.assignments.length} assignments, ${data.grades.length} grades, ${data.diary.length} diary entries`);
       try { await refreshRecords(session); } catch (e) { log('reports skipped: ' + e.message); }
@@ -92,7 +94,8 @@ function buildPrompt(a, data, mode, language, extra) {
   const task = mode === 'solve'
     ? `Help the student complete this task. Work through it fully: explain the approach, then give a complete worked solution / model answer the student can learn from and check their own work against. Where the task needs the student's own book page or worksheet that you can't see, explain how to solve that type of exercise with 3-5 fully worked examples of the same kind.`
     : `Create a complete LEARNING GUIDE the student can study from to ace this ${a.type.toLowerCase()}. Include: (1) a one-paragraph "what this is about", (2) the key concepts explained clearly with examples, (3) formulas / vocabulary / dates / definitions as a compact cheat-sheet table, (4) common mistakes to avoid, (5) 8-12 practice questions of increasing difficulty, then (6) an answer key with short explanations, (7) a 3-day study plan up to the due date.`;
-  return `You are an excellent, encouraging tutor for a Secondary 5 (S5, about 15-16 years old) student at the European School Luxembourg II.
+  const yr = (String(data.className || a.course).match(/S(d)/) || [, '5'])[1];
+  return `You are an excellent, encouraging tutor for a Secondary ${yr} (S${yr}, about ${+yr + 10}-${+yr + 11} years old) student at the European School ${data.school || 'Luxembourg II'}.
 
 ASSIGNMENT
 Subject: ${a.subject} (course ${a.course})
@@ -266,7 +269,7 @@ function summaryPrompt(rec, data) {
     if (r.kind === 'primary') return head + '\n' + (r.notes || []).map(n => `- ${n.section} (${n.label}): ${n.text}`).join('\n');
     return head + '\n' + (r.subjects || []).map(s => `- ${s.name} — ${s.teacher || 'teacher ?'} — ${fmtGrades(r, s)}${s.comment ? ' — "' + s.comment + '"' : ''}`).join('\n');
   }).join('\n\n');
-  return `Below are all of a student's school reports at the European School Luxembourg II, oldest first: primary school (P1-P5, skill ratings "+" to "++++" with written remarks) and secondary school (S1-S7). In secondary, semester reports give A (class work), B (exam) and the year mark; interim (autumn/spring) reports give one mark. From S4 marks are 0-10 (pass 5); in S1-S3 marks are letters A (best) to FX (fail). Comments are in German, English or French.
+  return `Below are all of a student's school reports at the European School ${data?.school || 'Luxembourg II'}, oldest first: primary school (P1-P5, skill ratings "+" to "++++" with written remarks) and secondary school (S1-S7). In secondary, semester reports give A (class work), B (exam) and the year mark; interim (autumn/spring) reports give one mark. From S4 marks are 0-10 (pass 5); in S1-S3 marks are letters A (best) to FX (fail). Comments are in German, English or French.
 
 The student is ${data?.studentFull || 'the student'}, now in ${data?.className || 'S5'}. Write a summary FOR THE STUDENT of what their teachers have thought of them over the years. Be honest and specific, warm but not flattering. Include:
 1. A short overall portrait (3-4 sentences): what teachers consistently say.
@@ -352,18 +355,22 @@ function serveFile(res, file, dir) {
   send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream');
 }
 
+const X = require('./extras.cjs')({ ROOT, state, saveState, log, generate, jobs, readJSON, writeJSON, DATA, send, readBody, engineAvailable, courseLanguage });
+
 const server = http.createServer(async (req, res) => {
   // only accept requests addressed to this machine (blocks DNS-rebinding)
   if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'forbidden' });
   const u = new URL(req.url, 'http://127.0.0.1'), p = decodeURIComponent(u.pathname);
   try {
     if (req.method === 'POST' && req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin)) return send(res, 403, { error: 'forbidden' });
+    if (p.startsWith('/api/') && await X.route(req, res, u, p)) return;
     if (p === '/api/profile' && req.method === 'POST') {
       // first-run setup: the name SchoolOS greets you with, and whether setup is finished
       const b = await readBody(req);
       state.profile = state.profile || {};
       if (typeof b.name === 'string') state.profile.name = b.name.replace(/[<>]/g, '').trim().slice(0, 40);
       if (typeof b.setupDone === 'boolean') state.profile.setupDone = b.setupDone;
+      if (typeof b.school === 'string') state.profile.school = b.school.replace(/[<>]/g, '').trim().slice(0, 40);
       saveState();
       return send(res, 200, { ok: true, profile: state.profile });
     }
@@ -390,7 +397,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (p === '/api/data') return send(res, 200, { ...readJSON(DATA, { assignments: [], grades: [], courses: {}, diary: [] }), done: state.done });
-    if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: GUIDES, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, profile: { name: state.profile?.name || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
+    if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: GUIDES, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, ...X.statusInfo(), profile: { name: state.profile?.name || '', school: state.profile?.school || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
     if (p === '/api/ai/check' && req.method === 'POST') { checkCli(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') { runSync('manual'); return send(res, 202, { ok: true }); }
     if (p === '/api/connect' && req.method === 'POST') {
@@ -462,5 +469,6 @@ if (process.argv.includes('--sync-only')) {
     if (stale()) setTimeout(() => runSync('startup'), 1500);
     setTimeout(() => { if (!fs.existsSync(API_KEY_FILE)) checkCli(); }, 20e3);
     setInterval(() => { if (stale()) runSync('daily'); }, 30 * 60e3);
+    X.start();
   });
 }

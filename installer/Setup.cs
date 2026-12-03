@@ -1,6 +1,7 @@
 // SchoolOS-Setup.exe: per-user installer (no admin rights). The app files are embedded as "payload.zip".
 //   SchoolOS-Setup.exe                         interactive wizard
 //   SchoolOS-Setup.exe --silent [--dir PATH] [--no-startup] [--no-desktop] [--no-startmenu] [--no-task] [--no-launch]
+//   SchoolOS-Setup.exe --silent --update --dir PATH   (used by the in-app updater: replaces the program files, keeps data and choices)
 //   "Uninstall SchoolOS.exe" --uninstall [--silent]
 using System;
 using System.Collections.Generic;
@@ -17,11 +18,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SchoolOS Setup")]
 [assembly: AssemblyProduct("SchoolOS")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class Setup
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
     public const string AppName = "SchoolOS";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SchoolOS";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -55,7 +56,8 @@ static class Setup
                     Startup = !a.Contains("--no-startup"),
                     Desktop = !a.Contains("--no-desktop"),
                     StartMenu = !a.Contains("--no-startmenu"),
-                    Task = !a.Contains("--no-task")
+                    Task = !a.Contains("--no-task"),
+                    Update = a.Contains("--update")
                 };
                 Install(o, (p, s) => Console.WriteLine("{0,3}% {1}", p, s));
                 if (!a.Contains("--no-launch")) Launch(o.Dir);
@@ -72,7 +74,7 @@ static class Setup
         }
     }
 
-    public class Options { public string Dir; public bool Startup, Desktop, StartMenu = true, Task; }
+    public class Options { public string Dir; public bool Startup, Desktop, StartMenu = true, Task, Update; }
 
     // ---------------- install ----------------
     public static void Install(Options o, Action<int, string> progress)
@@ -105,6 +107,8 @@ static class Setup
         File.Copy(Application.ExecutablePath, Path.Combine(dir, "Uninstall SchoolOS.exe"), true);
 
         string exe = Path.Combine(dir, "SchoolOS.exe");
+        if (!o.Update)
+        {
         progress(88, "Creating shortcuts…");
         if (o.StartMenu) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SchoolOS.lnk"), exe, dir);
         if (o.Desktop) Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SchoolOS.lnk"), exe, dir);
@@ -116,6 +120,7 @@ static class Setup
         {
             progress(92, "Scheduling the morning sync…");
             Run("schtasks.exe", "/Create /F /SC DAILY /ST 07:00 /TN \"" + TaskName + "\" /TR \"\\\"" + exe + "\\\" --sync\"");
+        }
         }
 
         progress(96, "Registering SchoolOS with Windows…");

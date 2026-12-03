@@ -59,7 +59,23 @@ function data(now = Date.now()) {
     const code = Object.keys(COURSES)[i % 11];
     diary.push({ date: iso(now - i * 2 * DAY), course: code, notes: `Lesson ${31 - i}: ${COURSES[code][0]}: new topic introduced, exercises in class.`, assignments: [], files: [] });
   }
-  return { student: 'Alex', studentFull: 'Alex Example', school: 'Luxembourg II', className: 'S5 EN', classTeacher: 'Ms Clara WEBER', gradeMax: 10, updated: new Date(now).toISOString(), courses, assignments, grades, diary };
+  // a made-up weekly timetable, repeated from 8 weeks ago to 8 weeks ahead
+  const WEEK = [
+    ['S5MA4EN', 'S5L1-EN', 'S5PHYEN', 'S5PHYEN', 'S5HISEN', 'S5L2-FR'],
+    ['S5L2-FR', 'S5BIOEN', 'S5MA4EN', 'S5GEOEN', 'S5EPM-EN', 'S5EPM-EN'],
+    ['S5CHIEN', 'S5CHIEN', 'S5L3-DE', 'S5MA4EN', 'S5L1-EN'],
+    ['S5HISEN', 'S5MUSEN', 'S5L1-EN', 'S5BIOEN', 'S5L3-DE', 'S5MA4EN'],
+    ['S5L2-FR', 'S5PHYEN', 'S5GEOEN', 'S5L3-DE', 'S5CHIEN']
+  ];
+  const SLOTS = [[8, 45], [9, 30], [10, 35], [11, 20], [12, 5], [14, 0]];
+  const ROOM = c => 'ABC'[c.length % 3] + (101 + (c.charCodeAt(3) * 7) % 30);
+  const monday = new Date(now); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) - 56);
+  const timetable = [];
+  for (let w = 0; w < 16; w++) for (let d = 0; d < 5; d++) WEEK[d].forEach((c, i) => {
+    const s = new Date(monday); s.setDate(s.getDate() + w * 7 + d); s.setHours(SLOTS[i][0], SLOTS[i][1], 0, 0);
+    timetable.push({ course: c, room: ROOM(c), start: s.toISOString(), end: new Date(+s + 45 * 6e4).toISOString() });
+  });
+  return { student: 'Alex', studentFull: 'Alex Example', school: 'Luxembourg II', className: 'S5 EN', classTeacher: 'Ms Clara WEBER', gradeMax: 10, updated: new Date(now).toISOString(), courses, assignments, grades, diary, timetable };
 }
 
 // ---- term reports ----

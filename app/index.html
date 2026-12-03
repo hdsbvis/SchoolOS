@@ -492,9 +492,10 @@ input.range::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px
 .rval{color:var(--muted);font-size:12.5px;min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
+<link rel="stylesheet" href="extras.css">
 <script>
 /* Preferences: applied before the page paints (cached copy), then synced with the server. */
-const PREF_DEFAULT={theme:'midnight',accent:'#ffffff',heads:'gradient',orbs:true,grain:true,font:'system',scale:100,weight:'regular',italic:false,tracking:'normal',density:'comfortable',radius:22,apps:'split',appSize:46,appCols:3,appGap:16,clock:true,seconds:true,hour:'auto',motion:true,intro:true};
+const PREF_DEFAULT={theme:'midnight',accent:'#ffffff',heads:'gradient',orbs:true,grain:true,font:'system',scale:100,weight:'regular',italic:false,tracking:'normal',density:'comfortable',radius:22,apps:'split',appSize:46,appCols:3,appGap:16,clock:true,seconds:true,hour:'auto',motion:true,intro:true,wall:'none',lockAfter:0,notify:true,autoUpdate:false};
 const FONTS={
   system:{n:'System',f:'"SF Pro Display","SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI",sans-serif'},
   inter:{n:'Inter',f:'"Inter",sans-serif',g:'Inter:ital,wght@0,300..800;1,300..800'},
@@ -568,6 +569,7 @@ applyPrefs(P);
         <div class="card stat rise click" style="animation-delay:.2s" data-go="assignments" data-filter="open"><div class="label">Open total<i>→</i></div><div class="value"><span data-count id="sOpen">0</span></div><div class="hint" id="sOpenHint"></div></div>
         <div class="card stat rise click" style="animation-delay:.26s" data-go="grades"><div class="label">Grades recorded<i>→</i></div><div class="value"><span data-count id="sGrades">0</span></div><div class="hint" id="sGradesHint"></div></div>
       </div>
+      <div class="rise" style="animation-delay:.28s"><div class="sec-title"><span>Today</span><span class="link" id="wEdit">Edit widgets</span></div><div class="widgets" id="widgets"></div></div>
       <div class="grid2">
         <div class="rise" style="animation-delay:.3s">
           <div class="sec-title"><span>Up next</span><span class="link" data-go="assignments">See all →</span></div>
@@ -597,6 +599,7 @@ applyPrefs(P);
       <div class="rise"><h1>Grades</h1><p class="sub">Click a subject or a mark to dig in.</p></div>
       <div class="sec-title rise" style="animation-delay:.06s"><span>Subjects</span></div>
       <div class="subjects" id="subjects"></div>
+      <div class="grade-tools rise" style="animation-delay:.1s" id="gradeTools"></div>
       <div class="sec-title rise" style="animation-delay:.12s"><span>All grades</span></div>
       <div class="card rise" style="animation-delay:.16s;padding:16px 8px">
         <table><thead><tr><th>Date</th><th>Subject</th><th>Assessment</th><th>Type</th><th style="text-align:right">Grade</th></tr></thead><tbody id="gTable"></tbody></table>
@@ -604,7 +607,7 @@ applyPrefs(P);
     </section>
 
     <section class="view" id="v-records">
-      <div class="rise"><h1>School record</h1><p class="sub">Every term report since P1: your marks, your exams, and what your teachers wrote.</p></div>
+      <div class="rise"><h1>School record</h1><p class="sub">Every term report since P1: your marks, your exams, and what your teachers wrote.</p><button class="btn small yir-btn" data-open="yir:">✦ Your year in review</button></div>
       <div class="stats" id="recStats"></div>
       <div class="card sum-card rise" style="animation-delay:.1s" id="sumCard"></div>
       <div class="sec-title rise" style="animation-delay:.14s"><span>Marks over the years</span><span class="link" style="cursor:default">S1–S3 letters are shown as A–FX · click a term or subject</span></div>
@@ -617,9 +620,10 @@ applyPrefs(P);
       <div class="rise"><h1>Calendar</h1><p class="sub">Deadlines at a glance. Click one to open it.</p></div>
       <div class="cal-head rise" style="animation-delay:.06s">
         <h2 id="calTitle"></h2>
-        <div style="display:flex;gap:8px"><button class="navbtn" id="calPrev">‹</button><button class="navbtn" id="calToday" style="font-size:13px">Today</button><button class="navbtn" id="calNext">›</button></div>
+        <div style="display:flex;gap:8px"><div class="seg" id="calMode"><button class="on" data-m="month">Month</button><button data-m="week">Week</button></div><button class="navbtn" id="calPrev">‹</button><button class="navbtn" id="calToday" style="font-size:13px">Today</button><button class="navbtn" id="calNext">›</button></div>
       </div>
       <div class="cal rise" style="animation-delay:.1s" id="cal"></div>
+      <div class="week rise" style="animation-delay:.1s;display:none" id="week"></div>
     </section>
 
     <section class="view" id="v-ai">
@@ -646,6 +650,8 @@ applyPrefs(P);
           <div class="lib" id="aiLib"></div>
         </div>
       </div>
+      <div class="sec-title rise" style="animation-delay:.14s"><span>Flashcards &amp; practice tests</span><span class="link" id="stHint" style="cursor:default"></span></div>
+      <div class="study rise" style="animation-delay:.18s" id="studyTools"></div>
     </section>
 
     <section class="view" id="v-settings">
@@ -677,6 +683,7 @@ applyPrefs(P);
           </form>
           <p class="note">With an API key, learning PDFs are written by Claude Opus 5.5 and stream in live. Get one at console.anthropic.com (usage is billed to that account). Without a key, SchoolOS tries the Claude app on this computer, and "Open in Claude.ai" always works with your normal Claude account. The key is encrypted with your Windows account.</p>
         </div>
+        <div class="card rise" style="animation-delay:.16s;grid-column:1/-1" id="setExtras"></div>
         <div class="card rise cz" style="animation-delay:.18s" id="customize">
           <div class="cz-top"><h3><span class="glyph" style="width:26px;height:26px;font-size:13px">◐</span>Customization</h3><button class="btn ghost" id="czReset">Reset to default</button></div>
           <p class="note" style="margin-top:6px">Everything applies instantly and is saved on this computer.</p>
@@ -798,6 +805,7 @@ function show(v){
   const el=$('#v-'+v); void el.offsetWidth; el.classList.add('active');
   $('#main').scrollTo({top:0});
   if(v==='overview'){countUp();drawTrend()} if(v==='grades') fillBars(); if(v==='ai') renderAI(); if(v==='settings') renderSettings(); if(v==='records') renderRecords();
+  window.onShow?.(v);
   try{localStorage.setItem('schoolos-tab',v)}catch(e){}
 }
 tabs.forEach(b=>b.onclick=()=>show(b.dataset.v));
@@ -1038,7 +1046,7 @@ function renderCal(){
   for(let i=0;i<42;i++){const d=new Date(start);d.setDate(start.getDate()+i);
     const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     const evs=D.assignments.filter(a=>a.due===key);
-    html+=`<div class="day ${d.getMonth()!==cm.getMonth()?'out':''} ${d.getTime()===today.getTime()?'today':''}"><span class="n">${d.getDate()}</span>${evs.map(a=>`<div class="ev ${isTest(a)?'test':''}" data-open="a:${a.id}" title="${esc(a.subject+': '+a.title)}" style="${isDone(a)?'opacity:.4;text-decoration:line-through':''}">${esc(a.subject)} · ${esc(a.title)}</div>`).join('')}</div>`}
+    html+=`<div class="day ${d.getMonth()!==cm.getMonth()?'out':''} ${d.getTime()===today.getTime()?'today':''}"><span class="n">${d.getDate()}</span>${window.calExtras?calExtras(key):''}${evs.map(a=>`<div class="ev ${isTest(a)?'test':''}" data-open="a:${a.id}" title="${esc(a.subject+': '+a.title)}" style="${isDone(a)?'opacity:.4;text-decoration:line-through':''}">${esc(a.subject)} · ${esc(a.title)}</div>`).join('')}</div>`}
   $('#cal').innerHTML=html;
   const c=$('#cal'); c.classList.remove('rise'); void c.offsetWidth; c.classList.add('rise');
 }
@@ -1055,6 +1063,7 @@ function openSheet(kind,id){
   else if(kind==='guide') sheetGuide(id,body,act);
   else if(kind==='r') sheetReport(id,body,act);
   else if(kind==='rs') sheetRecordSubject(id,body,act);
+  else if(window.SHEETS?.[kind]) SHEETS[kind](id,body,act);
   body.scrollTop=0;
   $('#sheet').classList.add('open'); $('#scrim').classList.add('open');
 }
@@ -1094,6 +1103,7 @@ function sheetAssignment(a,body,act){
     <button class="btn ghost" id="shDone" style="flex:0 0 auto">${isDone(a)?'↺ Reopen':'✓ Done'}</button>
     ${c.id?`<a class="btn ghost" style="flex:0 0 auto" href="https://sms.eursc.eu/content/studentui/grades_details.php?course_id=${c.id}" target="_blank" rel="noopener" title="Open in MySchool">↗</a>`:''}`;
   $('#shDone').onclick=()=>{toggleDone(a.id);setTimeout(()=>openSheet('a',a.id),460)};
+  window.afterAssignmentSheet?.(a,body);
   animateRing();
 }
 function sheetGrade(g,body,act){
@@ -1123,6 +1133,7 @@ function sheetSubject(s,body,act){
     <div class="blk"><div class="blk-t">Marks</div>${L.length?`<div class="card" style="padding:6px"><table><tbody>${L.map(g=>`<tr class="click" data-open="g:${g.id}"><td><div style="font-weight:500">${esc(g.title)}</div><div class="meta">${esc(g.type)} · ${fmt(g.date)}</div></td><td style="text-align:right"><span class="gbadge gnum ${g.grade>=8?'hi':''}">${fmtG(g)}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="rich empty-r">No marks yet.</div>'}</div>
     <div class="blk"><div class="blk-t">Coming up</div>${up.length?`<div class="list">${up.map(itemHTML).join('')}</div>`:'<div class="rich empty-r">Nothing open.</div>'}</div>
     ${c.description?`<div class="blk"><div class="blk-t">Syllabus</div><details><summary>Show the course description</summary><div class="rich" style="margin-top:10px;white-space:pre-line">${esc(c.description)}</div></details></div>`:''}`;
+  window.afterSubjectSheet?.(s,body);
   act.innerHTML= up[0]?`<button class="btn primary ai" data-ai="${up[0].id}" data-mode="${defaultMode(up[0])}">✦ Prepare for “${esc(up[0].title.slice(0,28))}”</button>`:'';
 }
 
@@ -1165,13 +1176,13 @@ const phase={thinking:'Reading your lessons and thinking…',writing:'Writing yo
 function renderJobs(){
   const running=j=>!['done','error'].includes(j.status);
   const active=jobsState.jobs.filter(j=>running(j)||j.status==='error'&&Date.now()-j.started<600000||Date.now()-new Date(j.guide?.created||0)<120000).slice(-3).reverse();
-  const kindLbl=j=>j.mode==='summary'?'Teacher summary':j.mode==='learn'?'Learning PDF':'Task help';
+  const kindLbl=j=>({summary:'Teacher summary',learn:'Learning PDF',cards:'Flashcards',quiz:'Practice test',mark:'Marking your test'})[j.mode]||'Task help';
   $('#aiJobs').innerHTML=active.map(j=>{
-    const expect=j.mode==='summary'?9000:20000;
+    const expect=j.mode==='summary'?9000:j.mode==='cards'?4000:j.mode==='quiz'?6000:j.mode==='mark'?1500:20000;
     const p=j.status==='done'||j.status==='error'?100:j.status==='pdf'?96:j.chars?Math.min(92,8+84*j.chars/expect):Math.round(8*(1-Math.exp(-j.elapsed/20)));
     const label=j.status==='writing'&&j.chars?`Writing · ${Math.round(j.chars/6)} words so far`:j.status==='thinking'?'Reading your lessons and thinking…':phase[j.status];
     const ok=j.status==='done';
-    const right=ok?(j.guide?`<a class="btn small primary" href="/guides/${encodeURIComponent(j.guide.pdf||j.guide.html)}" target="_blank">Open PDF</a>`:`<button class="btn small primary" data-go="records">Open</button>`):j.status==='error'&&j.assignmentId?`<button class="btn small" data-web="${j.assignmentId}" data-mode="${j.mode}">Open in Claude.ai ↗</button>`:'<span></span>';
+    const right=ok&&['cards','quiz','mark'].includes(j.mode)?`<button class="btn small primary" data-open="${j.mode==='cards'?'deck':'quiz'}:${j.result}">Open</button>`:ok?(j.guide?`<a class="btn small primary" href="/guides/${encodeURIComponent(j.guide.pdf||j.guide.html)}" target="_blank">Open PDF</a>`:`<button class="btn small primary" data-go="records">Open</button>`):j.status==='error'&&j.assignmentId?`<button class="btn small" data-web="${j.assignmentId}" data-mode="${j.mode}">Open in Claude.ai ↗</button>`:'<span></span>';
     return `<div class="card job rise" ${ok&&j.guide?`data-open="guide:${j.guide.id}"`:''} style="${ok?'cursor:pointer':''}"><div class="orbit ${ok?'ok':''}"></div><div><div class="t">${esc(j.title)}</div><div class="meta">${esc(j.subject)} · ${kindLbl(j)} · ${j.status==='error'?esc(j.error||''):label} ${running(j)?'· '+j.elapsed+'s':''}</div><div class="progress"><i style="width:${p}%"></i></div></div>${right}</div>`}).join('');
   const done=jobsState.jobs.find(j=>j.status==='done'&&j.guide&&!j._shown);
   if(done && (!previewId||previewId==='live:'+done.id)){previewId=done.guide.id; done._shown=true; toast('Your guide is ready ✦');}
@@ -1258,7 +1269,7 @@ function renderSetup(){
   const back=SU.step?'<button class="su-link" data-su="back">← Back</button>':'';
   let h='';
   if(s==='welcome') h=`<div class="su-logo"></div><h2>Welcome to SchoolOS</h2>
-    <p>Your MySchool homework, grades and past reports in one calm place. Made by and for students of the European School Luxembourg II.</p>
+    <p>Your MySchool homework, grades and past reports in one calm place. Made by students, for students of the European Schools.</p>
     <div class="su-feats"><div><b>Assignments</b>with your teachers' instructions</div><div><b>Grades & reports</b>every term since P1</div><div><b>AI study guides</b>PDFs written for your tests</div><div><b>Your desktop</b>apps and a big clock</div></div>
     <div class="su-actions"><span class="grow"></span><button class="btn primary" data-su="next">Get started</button></div>`;
   if(s==='name') h=`<h2>What should we call you?</h2><p>SchoolOS greets you with this name. You can change it later in Settings.</p>
@@ -1267,6 +1278,7 @@ function renderSetup(){
   if(s==='school'){
     const st={idle:['','·','Not connected yet'],wait:['wait','',STATUS.syncMsg||'Waiting for you to sign in in the window that opened…'],ok:['ok','✓',`Connected${D.assignments.length?' · '+D.assignments.length+' assignments synced':''}`],err:['err','!',STATUS.lastError||'Sign-in did not finish']}[SU.school];
     h=`<h2>Connect your school account</h2>
+    <label class="fl">Your school</label><select class="input" id="suSchool">${(window.SCHOOLS||[]).map(x=>`<option ${(STATUS.profile?.school||D.school||'Luxembourg II')===x.n?'selected':''}>${esc(x.n)}</option>`).join('')}</select>
     <p>SchoolOS opens your school's sign-in page (<b>sts.eursc.eu</b>). Sign in like you normally do for MySchool and tick "Keep me signed in".</p>
     <p class="small">SchoolOS never sees or stores your password. It only keeps the signed-in MySchool session on this computer, so it can sync once a day.</p>
     <div class="su-status ${st[0]}"><span class="ico">${st[1]}</span><span>${esc(st[2])}</span></div>
@@ -1284,7 +1296,7 @@ function renderSetup(){
     <div class="su-actions">${back}<span class="grow"></span><button class="btn primary" data-su="next">${ok?'Continue':'Skip for now'}</button></div>`;
   }
   if(s==='done') h=`<div class="su-logo"></div><h2>You're all set${first?', '+esc(first):''}.</h2>
-    <p>Press <b>1–7</b> to jump between tabs and <b>F11</b> to leave or enter fullscreen. SchoolOS starts with Windows and syncs by itself every day.</p>
+    <p>Press <b>Ctrl+Space</b> to find anything, <b>1–7</b> to jump between tabs and <b>F11</b> to leave or enter fullscreen. SchoolOS starts with Windows and syncs by itself every day.</p>
     <div class="su-actions">${back}<span class="grow"></span><button class="btn primary" data-su="finish">Open SchoolOS</button></div>`;
   $('#suBody').innerHTML=`<div class="su-step">${h}</div>`;
   $('#suName')?.focus();
@@ -1295,6 +1307,7 @@ document.addEventListener('click',async e=>{
   const ac=e.target.closest('[data-su-accent]'); if(ac){ setPref('accent',ac.dataset.suAccent); renderSetup(); return; }
   const b=e.target.closest('[data-su]'); if(!b) return;
   const a=b.dataset.su;
+  if($('#suSchool')) saveProfile({school:$('#suSchool').value});
   if(a==='next') return suGo(1);
   if(a==='back') return suGo(-1);
   if(a==='name'){ const v=$('#suName').value.trim(); if(!v) return toast('Type your name first'); SU.name=v; await saveProfile({name:v}); return suGo(1); }
@@ -1396,7 +1409,7 @@ async function loadPrefs(){
 renderCustomize(); loadPrefs();
 
 async function loadData(){ D=await api('/api/data'); D.done=D.done||{}; renderAll(); }
-function renderAll(){ renderOverview(); renderAssignments(); renderGrades(); renderCal(); if($('#v-overview').classList.contains('active')) drawTrend(); }
+function renderAll(){ renderOverview(); renderAssignments(); renderGrades(); renderCal(); if($('#v-overview').classList.contains('active')) drawTrend(); window.onRender?.(); }
 
 (async()=>{
   await Promise.all([loadData(), refreshStatus()]);
@@ -1410,5 +1423,6 @@ function renderAll(){ renderOverview(); renderAssignments(); renderGrades(); ren
   pollJobs();
 })();
 </script>
+<script src="extras.js"></script>
 </body>
 </html>
