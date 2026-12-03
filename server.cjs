@@ -1,0 +1,464 @@
+// SchoolOS local server — http://127.0.0.1:4723 (only reachable from this computer)
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+const { spawn, execFile } = require('child_process');
+const { syncWith, syncReports, sessionFromCookies, courseLanguage } = require('./sync.cjs');
+const { getSchoolCookies } = require('./edge-auth.cjs');
+
+const PORT = 4723;
+const ROOT = __dirname;
+const DATA = path.join(ROOT, 'data.json');
+const STATE = path.join(ROOT, 'state.json');
+const SECRET = path.join(ROOT, 'login.secret');
+const LOG = path.join(ROOT, 'sync.log');
+const GUIDES = path.join(os.homedir(), 'Documents', 'SchoolOS Study Guides');
+const EDGE = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(f => fs.existsSync(f));
+const CLAUDE = [path.join(os.homedir(), '.local', 'bin', 'claude.exe')].find(f => fs.existsSync(f)) || 'claude';
+fs.mkdirSync(GUIDES, { recursive: true });
+
+const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJSON = (f, v) => { fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); };
+const log = m => { const line = `[${new Date().toISOString()}] ${m}\n`; fs.appendFileSync(LOG, line); process.stdout.write(line); };
+let state = readJSON(STATE, { done: {}, guides: [], lastSync: null, lastError: null });
+const saveState = () => writeJSON(STATE, state);
+
+/* ---------- credentials (Windows DPAPI, current user only) ---------- */
+function ps(script, input) {
+  return new Promise((res, rej) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
+    let out = '', err = '';
+    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
+    p.on('close', c => c === 0 ? res(out.trim()) : rej(new Error(err || 'powershell failed')));
+    p.stdin.end(input || '');
+  });
+}
+const saveCreds = async (email, password) => fs.writeFileSync(SECRET, await ps('$i=[Console]::In.ReadToEnd(); ConvertTo-SecureString $i -AsPlainText -Force | ConvertFrom-SecureString', JSON.stringify({ email, password })));
+const loadCreds = async () => fs.existsSync(SECRET) ? JSON.parse(await ps(`$s = Get-Content -Raw '${SECRET}' | ConvertTo-SecureString; [Net.NetworkCredential]::new('', $s).Password`)) : null;
+
+/* ---------- sync ---------- */
+const SYNC_PROFILE = path.join(ROOT, 'myschool-profile');
+const SESSION_FILE = path.join(ROOT, 'session.json');
+let syncing = null, syncMsg = '', connecting = false;
+async function runSync(reason, interactive = false) {
+  if (syncing) return syncing;
+  syncing = (async () => { await null;
+    try {
+      if (!interactive && !state.connected) throw Object.assign(new Error('Connect MySchool in Settings to start syncing.'), { code: 'NEEDS_SIGNIN' });
+      log(`sync start (${reason})`);
+      syncMsg = interactive ? 'Waiting for you to sign in…' : 'Signing in to MySchool…';
+      let session = null;
+      const saved = !interactive && readJSON(SESSION_FILE, null);
+      if (saved) { try { session = await sessionFromCookies(saved); log('  reused saved MySchool session'); } catch { log('  saved session expired'); } }
+      if (!session) {
+        const cookies = await getSchoolCookies({ edge: EDGE, profileDir: SYNC_PROFILE, interactive, onStatus: u => log('  page: ' + u) });
+        session = await sessionFromCookies(cookies);
+        writeJSON(SESSION_FILE, cookies);
+      }
+      state.connected = true; state.needsSignin = false; saveState();
+      const data = await syncWith(session, m => { syncMsg = m; });
+      const old = readJSON(DATA, null);
+      if (!data.assignments.length && old?.assignments?.length) { // never wipe known work because one page failed to parse
+        log('  no graded work found this time, keeping the previous list');
+        Object.assign(data, { courses: old.courses, assignments: old.assignments, grades: old.grades });
+      }
+      if (old && old.diary?.length) { // mark what appeared since the last real sync
+        const known = new Set((old.assignments || []).map(a => a.id));
+        data.assignments.forEach(a => { if (!known.has(a.id)) a.isNew = true; });
+        const knownG = new Set((old.grades || []).map(g => g.id + g.grade));
+        data.grades.forEach(g => { if (!knownG.has(g.id + g.grade)) g.isNew = true; });
+      }
+      writeJSON(DATA, data);
+      state.lastSync = data.updated; state.lastError = null; saveState();
+      log(`sync ok: ${data.assignments.length} assignments, ${data.grades.length} grades, ${data.diary.length} diary entries`);
+      try { await refreshRecords(session); } catch (e) { log('reports skipped: ' + e.message); }
+    } catch (e) {
+      if (e.code === 'NEEDS_SIGNIN' && state.connected) state.needsSignin = true;
+      if (e.debugHtml) { fs.writeFileSync(path.join(ROOT, 'debug-page.html'), e.debugHtml); log('  saved page for debugging: ' + e.debugUrl); }
+      state.lastError = e.message; saveState(); log('sync failed: ' + e.message + (e.lastUrl ? ' (stopped at ' + e.lastUrl + ')' : ''));
+    } finally { syncing = null; syncMsg = ''; }
+  })();
+  return syncing;
+}
+const stale = () => !state.lastSync || Date.now() - new Date(state.lastSync) > 20 * 3600e3;
+
+/* ---------- AI study guides ---------- */
+const jobs = {};
+const slug = s => s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 50);
+function buildPrompt(a, data, mode, language, extra) {
+  const c = data.courses?.[a.course] || {};
+  const recent = (data.diary || []).filter(e => e.course === a.course && e.date <= a.due && e.notes)
+    .sort((x, y) => y.date.localeCompare(x.date)).slice(0, 12)
+    .map(e => `- ${e.date}: ${e.notes.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 600)}`).join('\n');
+  const pastGrades = (data.grades || []).filter(g => g.course === a.course).map(g => `${g.title}: ${g.grade}/10`).join('; ');
+  const task = mode === 'solve'
+    ? `Help the student complete this task. Work through it fully: explain the approach, then give a complete worked solution / model answer the student can learn from and check their own work against. Where the task needs the student's own book page or worksheet that you can't see, explain how to solve that type of exercise with 3-5 fully worked examples of the same kind.`
+    : `Create a complete LEARNING GUIDE the student can study from to ace this ${a.type.toLowerCase()}. Include: (1) a one-paragraph "what this is about", (2) the key concepts explained clearly with examples, (3) formulas / vocabulary / dates / definitions as a compact cheat-sheet table, (4) common mistakes to avoid, (5) 8-12 practice questions of increasing difficulty, then (6) an answer key with short explanations, (7) a 3-day study plan up to the due date.`;
+  return `You are an excellent, encouraging tutor for a Secondary 5 (S5, about 15-16 years old) student at the European School Luxembourg II.
+
+ASSIGNMENT
+Subject: ${a.subject} (course ${a.course})
+Title: ${a.title}
+Type: ${a.type}
+Due: ${a.due}
+Teacher: ${c.teacher || 'unknown'}
+${a.details ? 'Teacher instructions: ' + a.details.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 2500) : ''}
+
+COURSE SYLLABUS (from the school): ${(c.description || 'not provided').slice(0, 1800)}
+
+WHAT WAS COVERED IN RECENT LESSONS (course diary, newest first):
+${recent || '- not available'}
+
+Student's previous marks in this course: ${pastGrades || 'none yet'}
+
+TASK
+${task}
+${extra ? '\nExtra request from the student: ' + extra : ''}
+
+Write in ${language}. Use the terminology the course uses (the course is taught in ${courseLanguage(a.course)}).
+Base the content on the syllabus and recent lessons above; if the topic is ambiguous, cover the most likely topics for this course and year (course code ${a.course}; the leading S1–S7 is the secondary year).
+
+OUTPUT FORMAT — VERY IMPORTANT
+Reply with ONLY an HTML fragment (no <html>, <head>, <body>, no markdown, no code fences). Allowed tags: h1, h2, h3, p, ul, ol, li, strong, em, table, thead, tbody, tr, th, td, blockquote, code, hr, div. Start with a single <h1> title. You may use <div class="box">…</div> for key-idea callouts and <div class="tip">…</div> for tips. Put the answer key under an <h2> containing the word "Answer" or "Lösung" or "Solution". Use math as plain text/unicode (e.g. x², √, ≤).`;
+}
+const guideCss = `@page{size:A4;margin:18mm 16mm}*{box-sizing:border-box}body{font-family:"SF Pro Text",-apple-system,"Segoe UI Variable Text","Segoe UI",Inter,sans-serif;color:#1d1d1f;font-size:11pt;line-height:1.55;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cover{border-radius:14px;padding:22px 26px;margin-bottom:22px;background:linear-gradient(135deg,#000,#2c2c2e 70%,#48484a);color:#fff}
+.cover .k{font-size:9pt;letter-spacing:.14em;text-transform:uppercase;opacity:.65}.cover .m{opacity:.75;font-size:10pt;margin-top:6px}
+h1{font-size:24pt;letter-spacing:-.02em;margin:6px 0 0;line-height:1.15}.content>h1:first-child{display:none}
+h2{font-size:15pt;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid #e5e5ea;letter-spacing:-.01em;break-after:avoid}h3{font-size:12pt;margin:18px 0 6px;break-after:avoid}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:10pt;break-inside:avoid}th,td{border:1px solid #e5e5ea;padding:6px 9px;text-align:left;vertical-align:top}th{background:#f5f5f7}
+.box{background:#f5f5f7;border-left:3px solid #1d1d1f;border-radius:8px;padding:10px 14px;margin:12px 0;break-inside:avoid}.tip{background:#fffbe6;border-left:3px solid #e6b400;border-radius:8px;padding:10px 14px;margin:12px 0;break-inside:avoid}
+blockquote{margin:10px 0;padding:6px 14px;border-left:3px solid #c7c7cc;color:#3a3a3c}code{background:#f2f2f7;padding:1px 5px;border-radius:4px}li{margin:3px 0}
+.foot{margin-top:30px;color:#8e8e93;font-size:8.5pt;border-top:1px solid #e5e5ea;padding-top:8px}`;
+function cleanFragment(s) {
+  s = s.replace(/^```(?:html)?\s*/i, '').replace(/```\s*$/, '');
+  const i = s.indexOf('<'); if (i > 0) s = s.slice(i);
+  return s.replace(/<(script|style|iframe)[\s\S]*?<\/\1>/gi, '').replace(/\son\w+="[^"]*"/gi, '');
+}
+function startJob(a, data, mode, language, extra) {
+  const id = Date.now().toString(36);
+  const job = jobs[id] = { id, assignmentId: a.id, title: a.title, subject: a.subject, mode, status: 'thinking', started: Date.now(), chars: 0 };
+  const prompt = buildPrompt(a, data, mode, language, extra);
+  (async () => {
+    let out;
+    try {
+      out = await generate(prompt, job);
+    } catch (e) { job.status = 'error'; job.error = String(e.message || e).slice(0, 400); log(`ai failed (${job.engine}): ${job.error}`); return; }
+    try {
+      job.status = 'pdf';
+      const base = `${a.due} ${slug(a.subject)} - ${slug(a.title)}${mode === 'solve' ? ' (help)' : ''}`;
+      const htmlFile = path.join(GUIDES, base + '.html'), pdfFile = path.join(GUIDES, base + '.pdf');
+      const c = data.courses?.[a.course] || {};
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${base}</title><style>${guideCss}</style></head><body>
+<div class="cover"><div class="k">${mode === 'solve' ? 'Task help' : 'Learning guide'} · ${a.subject}</div><h1>${(cleanFragment(out).match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [, a.title])[1]}</h1>
+<div class="m">${a.type} · due ${new Date(a.due).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${c.teacher ? ' · ' + c.teacher : ''}</div></div>
+<div class="content">${cleanFragment(out)}</div><div class="foot">Generated by SchoolOS with Claude on ${new Date().toLocaleString('en-GB')}. Double-check against your class notes.</div></body></html>`;
+      fs.writeFileSync(htmlFile, html);
+      await new Promise(r => execFile(EDGE, ['--headless=new', '--disable-gpu', '--no-pdf-header-footer', `--user-data-dir=${path.join(ROOT, 'pdf-profile')}`, `--print-to-pdf=${pdfFile}`, 'file:///' + htmlFile.replace(/\\/g, '/')], { windowsHide: true, timeout: 90000 }, () => r()));
+      const g = { id, assignmentId: a.id, title: a.title, subject: a.subject, mode, due: a.due, created: new Date().toISOString(), html: path.basename(htmlFile), pdf: fs.existsSync(pdfFile) ? path.basename(pdfFile) : null };
+      state.guides = [g, ...state.guides.filter(x => x.html !== g.html)]; saveState();
+      Object.assign(job, { status: 'done', guide: g });
+      log('ai guide created: ' + base);
+    } catch (e) { job.status = 'error'; job.error = e.message; }
+  })();
+  return job;
+}
+
+// Engine 1: Anthropic API key saved in Settings (streams, so progress is live)
+const API_KEY_FILE = path.join(ROOT, 'apikey.secret');
+const saveApiKey = async k => fs.writeFileSync(API_KEY_FILE, await ps('$i=[Console]::In.ReadToEnd(); ConvertTo-SecureString $i -AsPlainText -Force | ConvertFrom-SecureString', k));
+const loadApiKey = async () => fs.existsSync(API_KEY_FILE) ? ps(`$s = Get-Content -Raw '${API_KEY_FILE}' | ConvertTo-SecureString; [Net.NetworkCredential]::new('', $s).Password`) : null;
+async function generateWithApi(apiKey, prompt, job) {
+  const Anthropic = require('@anthropic-ai/sdk').default;
+  const client = new Anthropic({ apiKey, baseURL: 'https://api.anthropic.com' }); // never send the key to a gateway set in the environment
+  const stream = client.beta.messages.stream({
+    model: 'claude-opus-5-5',
+    max_tokens: 64000,
+    output_config: { effort: 'medium' },
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default', // if a safety classifier declines, the API retries on a fallback model
+    messages: [{ role: 'user', content: prompt }],
+  });
+  job.text = '';
+  stream.on('text', d => { job.text += d; job.chars = job.text.length; job.status = 'writing'; });
+  let msg;
+  try { msg = await stream.finalMessage(); }
+  catch (e) {
+    if (e.status === 401) throw new Error('Your Anthropic API key was rejected. Check it in Settings.');
+    if (e.status === 429) throw new Error('Rate limited by the Anthropic API. Try again in a minute.');
+    if (e.status === 402 || /credit/i.test(e.message)) throw new Error('Your Anthropic account has no credit left.');
+    throw e;
+  }
+  if (msg.stop_reason === 'refusal') throw new Error('Claude declined this request' + (msg.stop_details?.explanation ? ': ' + msg.stop_details.explanation : '.'));
+  return msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+}
+
+// Engine 2: the Claude Code CLI on this computer (uses your Claude login)
+// Runs with the Claude login only (--setting-sources project skips personal settings such as a custom
+// model or gateway, which don't work when another program calls Claude).
+function runCli(prompt, { timeoutMs = 6 * 60e3, onData = () => {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC_|CLAUDE)/i.test(k)));
+    fs.mkdirSync(GUIDES, { recursive: true });
+    // stream-json + partial messages gives the text as it is written (for the live preview)
+    const p = spawn(CLAUDE, ['-p', '--setting-sources', 'project', '--model', 'claude-opus-5-5', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'], { cwd: GUIDES, windowsHide: true, env });
+    let buf = '', text = '', result = null, isError = false, err = '';
+    const killer = setTimeout(() => { err += '\nTimed out.'; p.kill(); }, timeoutMs);
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', d => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        let j; try { j = JSON.parse(line); } catch { continue; }
+        if (j.type === 'stream_event' && j.event?.type === 'content_block_delta' && j.event.delta?.type === 'text_delta') { text += j.event.delta.text; onData(text); }
+        else if (j.type === 'result') { result = typeof j.result === 'string' ? j.result : ''; isError = !!j.is_error; }
+      }
+    });
+    p.stderr.on('data', d => err += d);
+    p.on('error', e => { clearTimeout(killer); reject(new Error('Could not start Claude: ' + e.message)); });
+    p.on('close', code => {
+      clearTimeout(killer);
+      const out = result || text;
+      if (code === 0 && !isError && out.trim()) return resolve(out);
+      const msg = ((isError && result) || err.trim() || buf.trim() || 'exit ' + code);
+      if (/oauth|authenticat|log ?in|401|credential|expired/i.test(msg)) return reject(Object.assign(new Error('Your Claude login on this computer has expired. Open a terminal, run "claude", type /login and sign in, then press "Check again" in Settings.'), { code: 'CLI_LOGIN' }));
+      reject(new Error('The Claude app on this computer could not answer (' + msg.slice(0, 200) + ').'));
+    });
+    p.stdin.end(prompt);
+  });
+}
+
+// cached engine check so Settings shows whether the local Claude actually works
+const cli = { state: 'unknown', error: '', checkedAt: null, running: null };
+function checkCli() {
+  if (cli.running) return cli.running;
+  if (CLAUDE === 'claude') { Object.assign(cli, { state: 'missing', error: 'Claude Code is not installed on this computer.' }); return Promise.resolve(); }
+  cli.state = 'checking';
+  cli.running = runCli('Reply with exactly: OK', { timeoutMs: 90e3 })
+    .then(() => { Object.assign(cli, { state: 'ready', error: '' }); setTimeout(maybeSummary, 1000); })
+    .catch(e => Object.assign(cli, { state: e.code === 'CLI_LOGIN' ? 'signed-out' : 'error', error: e.message }))
+    .finally(() => { cli.checkedAt = new Date().toISOString(); cli.running = null; log('ai engine check: ' + cli.state); });
+  return cli.running;
+}
+
+function generateWithCli(prompt, job) {
+  return runCli(prompt, { timeoutMs: 12 * 60e3, onData: out => { job.text = out; job.chars = out.length; job.status = 'writing'; } })
+    .then(out => { if (cli.state !== 'ready') Object.assign(cli, { state: 'ready', error: '' }); return out; })
+    .catch(e => { if (e.code === 'CLI_LOGIN') Object.assign(cli, { state: 'signed-out', error: e.message }); throw e; });
+}
+
+// whichever engine is available: API key first, else the Claude app on this computer
+async function generate(prompt, job) {
+  const key = await loadApiKey();
+  job.engine = key ? 'api' : 'cli';
+  const out = key ? await generateWithApi(key, prompt, job) : await generateWithCli(prompt, job);
+  if (!out.trim()) throw new Error('Claude returned an empty answer.');
+  return out;
+}
+const engineAvailable = () => fs.existsSync(API_KEY_FILE) || cli.state === 'ready';
+
+/* ---------- term reports + teacher feedback summary ---------- */
+const RECORDS = path.join(ROOT, 'records.json');
+const REPORTS_DIR = path.join(ROOT, 'reports');
+let summaryJob = null;
+function summaryPrompt(rec, data) {
+  const fmtGrades = (r, s) => r.kind === 'interim' ? `mark ${s.grades.mark ?? '–'}` : Object.entries(s.grades).map(([k, v]) => `${k} ${v}`).join(', ');
+  const blocks = [...rec.reports].reverse().map(r => {
+    const head = `### ${r.year} · ${r.term} · class ${r.className || '?'}${r.classTeacher ? ' · class teacher ' + r.classTeacher : ''}${r.decision ? ' · promoted to ' + r.decision : ''}`;
+    if (r.kind === 'primary') return head + '\n' + (r.notes || []).map(n => `- ${n.section} (${n.label}): ${n.text}`).join('\n');
+    return head + '\n' + (r.subjects || []).map(s => `- ${s.name} — ${s.teacher || 'teacher ?'} — ${fmtGrades(r, s)}${s.comment ? ' — "' + s.comment + '"' : ''}`).join('\n');
+  }).join('\n\n');
+  return `Below are all of a student's school reports at the European School Luxembourg II, oldest first: primary school (P1-P5, skill ratings "+" to "++++" with written remarks) and secondary school (S1-S5). In secondary, semester reports give A (class work), B (exam) and the year mark; interim (autumn/spring) reports give one mark. From S4 marks are 0-10 (pass 5); in S1-S3 marks are letters A (best) to FX (fail). Comments are in German, English or French.
+
+The student is ${data?.studentFull || 'the student'}, now in ${data?.className || 'S5'}. Write a summary FOR THE STUDENT of what their teachers have thought of them over the years. Be honest and specific, warm but not flattering. Include:
+1. A short overall portrait (3-4 sentences): what teachers consistently say.
+2. "What teachers praise": recurring strengths, with 3-5 short quotes (original language, English translation in brackets) and the year.
+3. "What teachers keep asking for": recurring advice / weaknesses, with quotes and years. Say whether each has improved over time.
+4. "Subject by subject": a table with columns Subject | Trend in marks | What teachers say (one line each), for current subjects.
+5. "How it changed over the years": primary → lower secondary → now, in a few sentences.
+6. "Three things to focus on this year", concrete and practical, based on the most recent reports.
+
+Write in English. Reply with ONLY an HTML fragment (no <html>, <head>, <body>, no markdown fences). Allowed tags: h2, h3, p, ul, ol, li, strong, em, table, thead, tbody, tr, th, td, blockquote, div. Use <div class="box">…</div> for the overall portrait. Do not add a top-level title.
+
+REPORTS
+${blocks}`;
+}
+function startSummary(reason) {
+  if (summaryJob && !['done', 'error'].includes(summaryJob.status)) return summaryJob;
+  const rec = readJSON(RECORDS, null);
+  if (!rec?.reports?.length) throw new Error('No term reports synced yet.');
+  const id = 'summary-' + Date.now().toString(36);
+  const job = summaryJob = jobs[id] = { id, kind: 'summary', title: 'What my teachers think', subject: 'All school years', mode: 'summary', status: 'thinking', started: Date.now(), chars: 0 };
+  log(`teacher summary start (${reason})`);
+  (async () => {
+    try {
+      const out = await generate(summaryPrompt(rec, readJSON(DATA, {})), job);
+      const fresh = readJSON(RECORDS, rec);
+      fresh.summary = { html: cleanFragment(out), created: new Date().toISOString(), basedOn: rec.reports.map(r => r.id), engine: job.engine };
+      writeJSON(RECORDS, fresh);
+      job.status = 'done'; log('teacher summary done');
+    } catch (e) { job.status = 'error'; job.error = String(e.message || e).slice(0, 400); log('teacher summary failed: ' + job.error); }
+  })();
+  return job;
+}
+async function refreshRecords(session) {
+  const rec = await syncReports(session, REPORTS_DIR, m => { syncMsg = m; });
+  const old = readJSON(RECORDS, {});
+  rec.summary = old.summary || null;
+  writeJSON(RECORDS, rec);
+  log(`reports ok: ${rec.reports.length} term reports`);
+  maybeSummary();
+}
+// write the teacher summary when it is missing or new reports arrived, as soon as an engine works
+function maybeSummary() {
+  const rec = readJSON(RECORDS, null);
+  if (!rec?.reports?.length || !engineAvailable()) return;
+  if (!rec.summary || rec.summary.basedOn?.join() !== rec.reports.map(r => r.id).join()) startSummary(rec.summary ? 'new report' : 'first time');
+}
+
+/* ---------- http ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+// ---------- desktop apps ----------
+// tools\appscan.exe lists the desktop shortcuts with their icons; only those exact files can be opened.
+const APPSCAN = path.join(ROOT, 'tools', 'appscan.exe');
+let apps = { at: 0, list: [] }, appsScan = null;
+function scanApps(force) {
+  if (!force && Date.now() - apps.at < 30000) return Promise.resolve(apps.list);
+  if (appsScan) return appsScan;
+  appsScan = new Promise(resolve => {
+    execFile(APPSCAN, [], { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 30000, encoding: 'utf8' }, (err, out) => {
+      appsScan = null;
+      if (err) { log('app scan failed: ' + err.message); return resolve(apps.list); }
+      try {
+        const list = JSON.parse(out).map(a => ({ ...a, id: require('crypto').createHash('sha1').update(a.path.toLowerCase()).digest('hex').slice(0, 12) }));
+        list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+        apps = { at: Date.now(), list };
+      } catch (e) { log('app scan parse failed: ' + e.message); }
+      resolve(apps.list);
+    });
+  });
+  return appsScan;
+}
+function openApp(a) {
+  // explorer opens .lnk / .url / .exe exactly like a double-click on the desktop
+  spawn('explorer.exe', [a.path], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+}
+
+const readBody = req => new Promise(r => { let b = ''; req.on('data', d => { b += d; if (b.length > 1e6) req.destroy(); }); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch { r({}); } }); });
+function serveFile(res, file, dir) {
+  const f = path.resolve(dir, file);
+  if (!f.startsWith(path.resolve(dir)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return send(res, 404, { error: 'not found' });
+  send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream');
+}
+
+const server = http.createServer(async (req, res) => {
+  // only accept requests addressed to this machine (blocks DNS-rebinding)
+  if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'forbidden' });
+  const u = new URL(req.url, 'http://127.0.0.1'), p = decodeURIComponent(u.pathname);
+  try {
+    if (req.method === 'POST' && req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin)) return send(res, 403, { error: 'forbidden' });
+    if (p === '/api/profile' && req.method === 'POST') {
+      // first-run setup: the name SchoolOS greets you with, and whether setup is finished
+      const b = await readBody(req);
+      state.profile = state.profile || {};
+      if (typeof b.name === 'string') state.profile.name = b.name.replace(/[<>]/g, '').trim().slice(0, 40);
+      if (typeof b.setupDone === 'boolean') state.profile.setupDone = b.setupDone;
+      saveState();
+      return send(res, 200, { ok: true, profile: state.profile });
+    }
+    if (p === '/api/prefs' && req.method === 'GET') return send(res, 200, state.prefs || {});
+    if (p === '/api/prefs' && req.method === 'POST') {
+      // look-and-feel settings only: short strings, numbers and booleans
+      const b = await readBody(req), prefs = {};
+      for (const [k, v] of Object.entries(b).slice(0, 60)) {
+        if (!/^[a-zA-Z]{1,24}$/.test(k)) continue;
+        if (typeof v === 'boolean' || (typeof v === 'number' && isFinite(v))) prefs[k] = v;
+        else if (typeof v === 'string' && v.length <= 40) prefs[k] = v;
+      }
+      state.prefs = prefs; saveState();
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/apps') {
+      const list = await scanApps(u.searchParams.has('refresh'));
+      return send(res, 200, list.map(({ id, name, icon }) => ({ id, name, icon })));
+    }
+    if (p === '/api/apps/open' && req.method === 'POST') {
+      const b = await readBody(req), a = (await scanApps(false)).find(x => x.id === b.id);
+      if (!a || !fs.existsSync(a.path)) return send(res, 404, { error: 'That app is no longer on your desktop' });
+      openApp(a); log('opened app: ' + a.name);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/data') return send(res, 200, { ...readJSON(DATA, { assignments: [], grades: [], courses: {}, diary: [] }), done: state.done });
+    if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: GUIDES, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, profile: { name: state.profile?.name || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
+    if (p === '/api/ai/check' && req.method === 'POST') { checkCli(); return send(res, 200, { ok: true }); }
+    if (p === '/api/sync' && req.method === 'POST') { runSync('manual'); return send(res, 202, { ok: true }); }
+    if (p === '/api/connect' && req.method === 'POST') {
+      if (syncing) return send(res, 409, { error: 'A sync is already running.' });
+      runSync('connect', true); return send(res, 200, { ok: true });
+    }
+    if (p === '/api/disconnect' && req.method === 'POST') {
+      state.connected = false; state.needsSignin = false; saveState();
+      try { fs.rmSync(SYNC_PROFILE, { recursive: true, force: true }); fs.rmSync(SESSION_FILE, { force: true }); } catch {}
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/done' && req.method === 'POST') { const b = await readBody(req); if (b.done) state.done[b.id] = true; else delete state.done[b.id]; saveState(); return send(res, 200, { ok: true }); }
+    if (p === '/api/ai' && req.method === 'POST') {
+      const b = await readBody(req), data = readJSON(DATA, {});
+      const a = (data.assignments || []).find(x => x.id === b.id);
+      if (!a) return send(res, 404, { error: 'Assignment not found' });
+      return send(res, 200, startJob(a, data, b.mode === 'solve' ? 'solve' : 'learn', b.language || courseLanguage(a.course), (b.extra || '').slice(0, 1000)));
+    }
+    if (p === '/api/ai/prompt') {
+      const data = readJSON(DATA, {}), a = (data.assignments || []).find(x => x.id === u.searchParams.get('id'));
+      if (!a) return send(res, 404, { error: 'Assignment not found' });
+      const mode = u.searchParams.get('mode') === 'solve' ? 'solve' : 'learn';
+      const prompt = buildPrompt(a, data, mode, u.searchParams.get('language') || courseLanguage(a.course), (u.searchParams.get('extra') || '').slice(0, 1000))
+        .replace(/OUTPUT FORMAT — VERY IMPORTANT[\s\S]*$/, 'Format it nicely with headings, tables and bullet points so I can export it as a PDF.');
+      return send(res, 200, { prompt });
+    }
+    if (p === '/api/apikey' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!b.key) { try { fs.unlinkSync(API_KEY_FILE); } catch {} return send(res, 200, { ok: true }); }
+      if (!/^sk-ant-/.test(b.key.trim())) return send(res, 400, { error: 'That does not look like an Anthropic API key (sk-ant-…).' });
+      await saveApiKey(b.key.trim()); return send(res, 200, { ok: true });
+    }
+    if (p === '/api/ai/jobs') return send(res, 200, { jobs: Object.values(jobs).map(({ text, ...j }) => ({ ...j, elapsed: Math.round((Date.now() - j.started) / 1000) })), guides: state.guides });
+    if (p === '/api/ai/preview') { // live preview of a guide/summary while Claude writes it
+      const j = jobs[u.searchParams.get('id')];
+      if (!j) return send(res, 404, { error: 'No such job' });
+      return send(res, 200, { status: j.status, chars: j.chars || 0, engine: j.engine, error: j.error, html: cleanFragment(j.text || ''), css: u.searchParams.has('css') ? guideCss : undefined });
+    }
+    if (p === '/api/records') {
+      const rec = readJSON(RECORDS, { reports: [], summary: null });
+      const ids = rec.reports.map(r => r.id).join();
+      return send(res, 200, { ...rec, summaryOutdated: !!rec.summary && rec.summary.basedOn?.join() !== ids, summaryJob: summaryJob && { id: summaryJob.id, status: summaryJob.status, error: summaryJob.error }, engine: engineAvailable() });
+    }
+    if (p === '/api/records/summary' && req.method === 'POST') {
+      if (!engineAvailable()) return send(res, 400, { error: 'No AI engine is working yet. Check Settings › AI engine.' });
+      return send(res, 200, startSummary('manual'));
+    }
+    if (/^\/reports\/\d+\.pdf$/.test(p)) return serveFile(res, p.slice(9), REPORTS_DIR);
+    if (p === '/api/guides/delete' && req.method === 'POST') {
+      const b = await readBody(req), g = state.guides.find(x => x.id === b.id);
+      if (g) { for (const f of [g.html, g.pdf].filter(Boolean)) try { fs.unlinkSync(path.join(GUIDES, f)); } catch {} state.guides = state.guides.filter(x => x !== g); saveState(); }
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/open-folder' && req.method === 'POST') { spawn('explorer.exe', [GUIDES], { detached: true }); return send(res, 200, { ok: true }); }
+    if (p.startsWith('/guides/')) return serveFile(res, p.slice(8), GUIDES);
+    return serveFile(res, p === '/' ? 'index.html' : p.slice(1), path.join(ROOT, 'app'));
+  } catch (e) { log('error ' + e.stack); send(res, 500, { error: e.message }); }
+});
+
+if (process.argv.includes('--sync-only')) {
+  // if the app server is already running, let it do the sync so its state stays consistent
+  fetch(`http://127.0.0.1:${PORT}/api/sync`, { method: 'POST' })
+    .then(() => process.exit(0))
+    .catch(() => runSync('scheduled').then(() => process.exit(0)));
+} else {
+  server.on('error', e => { if (e.code === 'EADDRINUSE') { console.log('already running'); process.exit(0); } throw e; });
+  server.listen(PORT, '127.0.0.1', () => {
+    log('SchoolOS server on http://127.0.0.1:' + PORT);
+    if (stale()) setTimeout(() => runSync('startup'), 1500);
+    setTimeout(() => { if (!fs.existsSync(API_KEY_FILE)) checkCli(); }, 20e3);
+    setInterval(() => { if (stale()) runSync('daily'); }, 30 * 60e3);
+  });
+}

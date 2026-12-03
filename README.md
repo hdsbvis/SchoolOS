@@ -1,0 +1,77 @@
+﻿# SchoolOS
+
+**A calm, black-and-white desktop for your MySchool account, made for students of the European School Luxembourg II.**
+
+SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It keeps your homework, tests, grades and every past term report in one fullscreen app that starts with Windows. It also has AI study guides, your desktop apps and a big clock.
+
+## Download
+
+**[⬇ Download SchoolOS-Setup.exe](../../releases/latest)** (Windows 10/11, about 40 MB)
+
+1. Run `SchoolOS-Setup.exe`. Windows may show *"Windows protected your PC"* because the installer isn't code-signed. Click **More info → Run anyway**.
+2. Pick your options (start with Windows, desktop shortcut, morning sync) and click **Install**. No administrator rights are needed.
+3. SchoolOS opens and walks you through setup:
+   - **Your name**: what SchoolOS greets you with.
+   - **Your school account**: the school's sign-in page (`sts.eursc.eu`) opens. Sign in like you do for MySchool and tick *Keep me signed in*.
+   - **Your look**: a theme and an accent colour.
+   - **AI (optional)**: uses the Claude app on your PC, or an Anthropic API key.
+
+## What it does
+
+| | |
+|---|---|
+| **Overview** | What's due next, your recent grades, a trend chart, your desktop apps and a big clock |
+| **Assignments** | Every task and test with your teacher's own instructions from MySchool |
+| **Grades** | All marks per subject |
+| **Records** | Every term report since P1, parsed into one table, plus an AI summary of what your teachers wrote about you over the years |
+| **Calendar** | Your deadlines by month |
+| **AI** | Learning PDFs and task help written for a specific test, based on your course syllabus and recent lessons, with a live preview while it writes |
+| **Settings** | Themes (Midnight, Liquid Glass, Milky, Opaque, Outline, Aurora), accent colour, fonts, text size and weight, layout, density, app panels, clock |
+
+Keyboard: **1–7** switches tabs, **F11** leaves or enters fullscreen, **Esc** closes a panel.
+
+## Privacy
+
+- **Your password is never seen or stored.** You sign in on the school's own page. SchoolOS keeps only the signed-in MySchool session, in a private Edge profile on your PC.
+- **Everything stays on your computer.** There is no SchoolOS server and no account. Your grades and reports are saved only in the install folder (`%LOCALAPPDATA%\Programs\SchoolOS`).
+- **AI is optional.** When you ask for a study guide, the assignment details are sent to Claude (Anthropic), either through your own Claude app or your own API key. Nothing is sent otherwise.
+- Opening an assignment's details marks it as read in MySchool. SchoolOS marks it as unread again straight after.
+
+## Uninstall
+
+Windows **Settings → Apps → Installed apps → SchoolOS → Uninstall**. This removes the app, its data and the saved sign-in. Study guides in `Documents\SchoolOS Study Guides` are kept.
+
+## Build from source
+
+You need Windows 10/11 and [Node.js](https://nodejs.org) 20+. The C# compiler already comes with Windows.
+
+```powershell
+git clone https://github.com/hdsbvis/SchoolOS.git
+cd SchoolOS
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+This creates `dist\SchoolOS-Setup.exe`. Without building, you can also run the server directly with `npm install` and then `node server.cjs`, and open http://127.0.0.1:4723.
+
+### How it works
+
+| File | Role |
+|---|---|
+| `server.cjs` | Local web server on `127.0.0.1:4723` (local only): API, sync scheduling, AI jobs |
+| `sync.cjs` | Talks to MySchool: courses, assignments, grades, course diary, exercise details, term reports |
+| `edge-auth.cjs` | Opens the school sign-in page in Edge (DevTools protocol) and keeps the session cookies |
+| `reports.cjs`, `pdftext.cjs` | Reads the term-report PDFs (interim, semester and primary layouts) |
+| `app/index.html` | The whole interface (no framework) |
+| `launcher/SchoolOS.cs` | `SchoolOS.exe`: starts the server and opens the fullscreen app window |
+| `launcher/appscan.cs` | Lists your desktop shortcuts and their icons for the app panels |
+| `installer/Setup.cs` | The installer and uninstaller |
+
+Pull requests are welcome, especially for other European Schools. They all use the same MySchool, but their report layouts may differ.
+
+## Disclaimer
+
+SchoolOS is an unofficial student project. It is not made, endorsed or supported by the European Schools or by MySchool. It only reads what your own account can already see. Use it at your own risk.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,21 @@
+# build output
+dist/
+node_modules/
+runtime/
+tools/
+*.exe
+
+# personal data a running copy creates: never commit these
+data.json
+state.json
+session.json
+records.json
+reports/
+profile/
+myschool-profile/
+pdf-profile/
+sync.log
+login.secret
+api.key
+*.secret
+*.tmp
