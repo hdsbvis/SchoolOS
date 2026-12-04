@@ -26,7 +26,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("SchoolOS")]
 [assembly: System.Reflection.AssemblyProduct("SchoolOS")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
 
 static class SchoolOS
 {

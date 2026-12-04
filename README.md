@@ -24,15 +24,15 @@ SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It
 
 | | |
 |---|---|
-| **Overview** | Widgets you can arrange: today's timetable, next lesson, next test, study plan, weather, to-do, focus timer, music controls. Plus what's due, recent grades, your desktop apps and a big clock |
+| **Overview** | Widgets you can arrange: today's timetable (with room changes and cancelled lessons), next lesson, next test, study plan, study streak, goals, weather, to-do, focus timer, music controls. Plus what's due, recent grades, your desktop apps and a big clock |
 | **Assignments** | Every task and test with your teacher's own instructions from MySchool |
-| **Grades** | All marks per subject, a "what do I need on the next test?" calculator and a European Bac estimate |
+| **Grades** | All marks per subject, a target average (goal) per subject, a "what do I need on the next test?" calculator and a European Bac estimate |
 | **Records** | Every term report since P1, parsed into one table, an AI summary of what your teachers wrote about you over the years, and a shareable year-in-review card |
 | **Calendar** | Your deadlines by month, a week view with your timetable, and an automatic revision plan before every test |
 | **AI** | Learning PDFs and task help written for a specific test, based on your course syllabus and recent lessons, with a live preview while it writes. Flashcards with spaced repetition, and practice tests that Claude marks |
-| **Settings** | Themes (Midnight, Liquid Glass, Milky, Opaque, Outline, Aurora), accent colour, fonts, text size and weight, layout, density, app panels, clock, wallpapers, lock screen, notifications, automatic updates and your school |
+| **Settings** | Themes (Midnight, Liquid Glass, Milky, Opaque, Outline, Aurora), accent colour, fonts, text size and weight, layout, density, app panels, clock, wallpapers, lock screen, notifications, automatic updates, start with Windows, backup and restore, and your school |
 
-Also: **Windows notifications** for new grades, new homework and what's due tomorrow · **Focus mode** (Pomodoro timer) · a **lock screen** after you've been away · **automatic updates** from GitHub · works for **every European School** that uses MySchool.
+Also: SchoolOS runs in **its own window** (not a browser) and sits in the **tray** when you close it · a small always-on-top **mini widget** · **Windows notifications** for new grades, new homework, room changes and what's due tomorrow, with buttons to open or tick off the task · **Focus mode** (Pomodoro timer) · a **lock screen** after you've been away · **automatic updates** from GitHub · works for **every European School** that uses MySchool.
 
 Keyboard: **Ctrl+Space** (or Ctrl+K) finds anything, **1–7** switches tabs, **F11** leaves or enters fullscreen, **Esc** closes a panel.
 
@@ -64,7 +64,7 @@ Windows **Settings → Apps → Installed apps → SchoolOS → Uninstall**. Thi
 
 ## Build from source
 
-You need Windows 10/11 and [Node.js](https://nodejs.org) 20+. The C# compiler already comes with Windows.
+You need Windows 10/11 and [Node.js](https://nodejs.org) 20+. The C# compiler already comes with Windows. The build downloads the Microsoft WebView2 SDK (for the app window) from NuGet once and checks its hash.
 
 ```powershell
 git clone https://github.com/hdsbvis/SchoolOS.git
@@ -84,7 +84,8 @@ This creates `dist\SchoolOS-Setup.exe`. Without building, you can also run the s
 | `edge-auth.cjs` | Opens the school sign-in page in Edge (DevTools protocol) and keeps the session cookies |
 | `reports.cjs`, `pdftext.cjs` | Reads the term-report PDFs (interim, semester and primary layouts) |
 | `app/index.html`, `app/extras.js` | The interface (no framework) |
-| `launcher/SchoolOS.cs` | `SchoolOS.exe`: starts the server and opens the fullscreen app window |
+| `launcher/SchoolOS.cs` | `SchoolOS.exe`: starts the server and shows the app in its own window (WebView2), with the tray icon and the mini widget |
+| `app/mini.html` | The mini widget |
 | `launcher/appscan.cs` | Lists your desktop shortcuts and their icons for the app panels |
 | `installer/Setup.cs` | The installer and uninstaller |
 
