@@ -30,8 +30,32 @@ Pop-Location
 Write-Host "Bundling Node.js runtime from $Node ..."
 Copy-Item $Node "$stage\runtime\node.exe"
 
+Write-Host "Getting the WebView2 SDK (the app window)..."
+$wvVer = '1.0.4370.26'
+$wvHash = '1C0DACAC84B70109B3FD42F90C53A0BA942ABC3A87590D7A4E0CCD86E4A06CF4'
+$lib = Join-Path $PSScriptRoot "launcher\lib\webview2-$wvVer"
+if (-not (Test-Path "$lib\WebView2Loader.dll")) {
+  New-Item -ItemType Directory -Force $lib | Out-Null
+  $pkg = Join-Path $lib 'webview2.nupkg'
+  Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$wvVer/microsoft.web.webview2.$wvVer.nupkg" -OutFile $pkg -UseBasicParsing
+  if ((Get-FileHash $pkg -Algorithm SHA256).Hash -ne $wvHash) { Remove-Item $pkg; throw "WebView2 SDK download did not match the expected hash" }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [System.IO.Compression.ZipFile]::OpenRead($pkg)
+  foreach ($e in $zip.Entries) {
+    if ($e.FullName -in 'lib/net462/Microsoft.Web.WebView2.Core.dll', 'lib/net462/Microsoft.Web.WebView2.WinForms.dll', 'runtimes/win-x64/native/WebView2Loader.dll') {
+      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $lib $e.Name), $true)
+    }
+  }
+  $zip.Dispose(); Remove-Item $pkg
+}
+Copy-Item "$lib\Microsoft.Web.WebView2.Core.dll", "$lib\Microsoft.Web.WebView2.WinForms.dll", "$lib\WebView2Loader.dll" $stage
+# the C# compiler cannot read very long paths, so it references copies in a short folder
+$ref = Join-Path $env:TEMP "schoolos-wv2-$wvVer"
+New-Item -ItemType Directory -Force $ref | Out-Null
+Copy-Item "$lib\Microsoft.Web.WebView2.Core.dll", "$lib\Microsoft.Web.WebView2.WinForms.dll" $ref
+
 Write-Host "Compiling SchoolOS.exe and the app scanner..."
-& $csc /nologo /target:winexe /win32icon:launcher\SchoolOS.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$stage\SchoolOS.exe" launcher\SchoolOS.cs
+& $csc /nologo /target:winexe /platform:x64 /win32icon:launcher\SchoolOS.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll "/r:$ref\Microsoft.Web.WebView2.Core.dll" "/r:$ref\Microsoft.Web.WebView2.WinForms.dll" "/out:$stage\SchoolOS.exe" launcher\SchoolOS.cs
 if ($LASTEXITCODE) { throw "launcher build failed" }
 & $csc /nologo /target:exe /r:System.Drawing.dll "/out:$stage\tools\appscan.exe" launcher\appscan.cs
 if ($LASTEXITCODE) { throw "appscan build failed" }

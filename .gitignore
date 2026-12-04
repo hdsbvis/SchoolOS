@@ -19,3 +19,7 @@ login.secret
 api.key
 *.secret
 *.tmp
+webview/
+launcher/lib/
+store.json
+wallpaper.*

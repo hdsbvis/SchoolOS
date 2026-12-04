@@ -1243,6 +1243,7 @@ $('#connectBtn').onclick=async()=>{const r=await api('/api/connect',{});if(r.err
 $('#disconnectBtn').onclick=async()=>{await api('/api/disconnect',{});toast('Disconnected from MySchool');refreshStatus()};
 $('#syncNow').onclick=$('#syncBtn').onclick=async()=>{await api('/api/sync',{});toast('Syncing with MySchool…');watchSync()};
 let wasSyncing=false;
+let seenSync=null;
 async function refreshStatus(){
   STATUS=await api('/api/status');
   const b=$('#syncBtn'); b.classList.toggle('spin',STATUS.syncing); b.classList.toggle('err',!!STATUS.lastError&&!STATUS.syncing);
@@ -1250,6 +1251,8 @@ async function refreshStatus(){
   b.title=STATUS.lastError||'Sync with MySchool now';
   if($('#v-settings').classList.contains('active')) renderSettings();
   if(wasSyncing&&!STATUS.syncing){ await loadData(); toast(STATUS.lastError?'Sync failed: '+STATUS.lastError:'Synced ✓'); }
+  else if(!STATUS.syncing&&seenSync&&STATUS.lastSync&&STATUS.lastSync!==seenSync) await loadData();   // a sync that ran in the background
+  if(!STATUS.syncing) seenSync=STATUS.lastSync;
   wasSyncing=STATUS.syncing;
   return STATUS;
 }

@@ -245,5 +245,5 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
     setInterval(checkUpdate, 12 * 3600e3);
     setInterval(dailyReminder, 10 * 60e3); setTimeout(dailyReminder, 60e3);
   }
-  return { route, afterSync, start, notify, VERSION, statusInfo: () => ({ version: VERSION, update: state.update || null }) };
+  return { route, afterSync, start, notify, VERSION, statusInfo: () => ({ version: VERSION, root: ROOT, update: state.update || null }) };
 };

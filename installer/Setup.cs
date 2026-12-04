@@ -18,11 +18,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SchoolOS Setup")]
 [assembly: AssemblyProduct("SchoolOS")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Setup
 {
-    public const string Version = "1.1.0";
+    public const string Version = "1.2.0";
     public const string AppName = "SchoolOS";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SchoolOS";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -170,12 +170,12 @@ static class Setup
         catch { return false; }
     }
 
-    // stop the SchoolOS server (node) and its Edge window, but only the ones that belong to this folder
+    // stop the SchoolOS server (node), the app window and its WebView2 processes, but only the ones that belong to this folder
     static void StopRunning(string dir)
     {
         try
         {
-            using (var q = new ManagementObjectSearcher("SELECT ProcessId, CommandLine, ExecutablePath FROM Win32_Process WHERE Name='node.exe' OR Name='msedge.exe'"))
+            using (var q = new ManagementObjectSearcher("SELECT ProcessId, CommandLine, ExecutablePath FROM Win32_Process WHERE Name='node.exe' OR Name='msedge.exe' OR Name='msedgewebview2.exe' OR Name='SchoolOS.exe'"))
                 foreach (ManagementObject m in q.Get())
                 {
                     string cmd = (m["CommandLine"] as string) ?? "", path = (m["ExecutablePath"] as string) ?? "";
