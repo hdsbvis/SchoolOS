@@ -22,8 +22,15 @@ module.exports = function extras(ctx) {
     const acts = (opts.actions || []).slice(0, 3).map(a => `<action content="${xa(a.label)}" activationType="protocol" arguments="${xa(a.uri)}"/>`).join('');
     return `<toast activationType="protocol" launch="${xa(opts.launch || 'schoolos:open')}"><visual><binding template="ToastGeneric"><text>${xa(title)}</text><text>${xa(body)}</text></binding></visual>${acts ? '<actions>' + acts + '</actions>' : ''}</toast>`;
   }
+  // Open SchoolOS windows listen here (/api/events). Windows hides toast pop-ups while an app is fullscreen,
+  // and SchoolOS usually is, so the app shows the same notification itself when it's on screen.
+  const listeners = new Set();
+  function broadcast(ev) { const line = `data: ${JSON.stringify(ev)}\n\n`; for (const r of listeners) try { r.write(line); } catch { listeners.delete(r); } }
+  setInterval(() => { for (const r of listeners) try { r.write(': ping\n\n'); } catch { listeners.delete(r); } }, 25e3).unref();
   function notify(title, body, opts) {
-    if (prefs().notify === false || process.env.SCHOOLOS_NO_TOASTS) return;
+    if (prefs().notify === false) return;
+    broadcast({ type: 'notice', title: String(title).slice(0, 120), body: String(body).slice(0, 300), launch: opts?.launch || 'schoolos:open', actions: (opts?.actions || []).slice(0, 3) });
+    if (process.env.SCHOOLOS_NO_TOASTS) return;
     // the AppUserModelId registry key makes the toast show "SchoolOS" and its icon instead of "PowerShell"
     const script = `$ErrorActionPreference='Stop'
 $j = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -251,6 +258,11 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
     }
     // calls that change the computer itself only come from SchoolOS (its own pages or the app window), never from a website
     const foreign = req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin);
+    if (p === '/api/events' && !post) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': hello\n\n'); listeners.add(res); req.on('close', () => listeners.delete(res));
+      return true;
+    }
     if (p === '/api/quit' && post) { if (foreign) return send(res, 403, { error: 'no' }), true; send(res, 200, { ok: true }); log('quit from the app'); setTimeout(() => process.exit(0), 200); return true; }
     if (p === '/api/autostart') { if (post && foreign) return send(res, 403, { error: 'no' }), true; const b = post ? await readBody(req) : {}; return send(res, 200, await autostart(post ? !!b.on : undefined)), true; }
     if (p === '/api/backup' && !post) { res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="SchoolOS backup ${new Date().toISOString().slice(0, 10)}.json"` }); res.end(JSON.stringify(backup())); return true; }

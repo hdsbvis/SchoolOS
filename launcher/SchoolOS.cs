@@ -76,6 +76,7 @@ static class SchoolOS
             var mutex = new Mutex(true, "SchoolOS.AppWindow", out first);
             if (!first)
             {
+                if (GetStatus() == null) EnsureServer(app, node);   // the window is open but its server stopped: start it again
                 if (SendCommand(cmd ?? "show")) return 0;
                 Thread.Sleep(1500);                       // the first one may still be starting
                 SendCommand(cmd ?? "show");

@@ -572,6 +572,38 @@ setInterval(() => { if (P.lockAfter > 0 && !locked && !F.running && Date.now() -
 /* ---------- settings: desktop, notifications, updates, school ---------- */
 const WALLS = [['none', 'None', '#111'], ['drift', 'Drift', 'radial-gradient(circle at 25% 30%,#4b5bd6,transparent 60%),radial-gradient(circle at 80% 70%,#c04b9c,transparent 60%),#05060c'], ['stars', 'Stars', 'radial-gradient(1px 1px at 20% 30%,#fff,transparent),radial-gradient(1px 1px at 70% 60%,#fff,transparent),radial-gradient(1px 1px at 40% 80%,#fff,transparent),#05060f'], ['waves', 'Waves', 'radial-gradient(ellipse at 50% 110%,#3a5bc9,transparent 60%),#02030a'], ['mono', 'Lines', 'repeating-linear-gradient(115deg,#222 0 2px,#0a0a0a 2px 12px)'], ['image', 'My picture', '#1a1a1d']];
 let UPD = null, AUTO = { available: false, on: false };
+
+/* ---------- notifications inside the app ----------
+   Windows keeps toast pop-ups quiet while an app is fullscreen (SchoolOS usually is), so while SchoolOS is
+   on screen it shows each notification itself, with the same buttons. Windows still keeps a copy in its
+   notification centre (Win+N). */
+function runLink(uri) {
+  const m = String(uri).match(/^schoolos:\/*([a-z]+)\/?(?:\?(.*))?$/i); if (!m) return;
+  const verb = m[1].toLowerCase(), arg = m[2] ? decodeURIComponent(m[2]) : '';
+  if (verb === 'done') return api('/api/done', { id: arg, done: true }).then(() => { toast('Marked as done ✓'); return loadData(); });
+  if (verb === 'sync') return $('#syncBtn').click();
+  if (verb === 'mini') return window.SchoolOSApp?.send('mini');
+  if (verb === 'open') return;
+  schoolosCommand(arg ? verb + ':' + arg : verb);
+}
+function showNotice(n) {
+  let box = $('#notices'); if (!box) { box = document.createElement('div'); box.id = 'notices'; document.body.appendChild(box); }
+  const el = document.createElement('div'); el.className = 'notice';
+  el.innerHTML = `<div class="nh"><span class="glyph">S</span><span>SchoolOS</span><button class="x" title="Dismiss">✕</button></div><b>${esc(n.title)}</b>${n.body ? `<p>${esc(n.body)}</p>` : ''}${n.actions?.length ? `<div class="na">${n.actions.map((a, i) => `<button class="btn small ${i ? 'ghost' : ''}" data-i="${i}">${esc(a.label)}</button>`).join('')}</div>` : ''}`;
+  const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 300); };
+  el.onclick = e => {
+    if (e.target.closest('.x')) return close();
+    const b = e.target.closest('[data-i]'); runLink(b ? n.actions[+b.dataset.i].uri : n.launch); close();
+  };
+  box.prepend(el); while (box.children.length > 4) box.lastChild.remove();
+  let t = setTimeout(close, 9000);
+  el.onmouseenter = () => clearTimeout(t); el.onmouseleave = () => { t = setTimeout(close, 4000); };
+}
+(function listen() {
+  if (!window.EventSource) return;
+  const es = new EventSource('/api/events');
+  es.onmessage = e => { try { const n = JSON.parse(e.data); if (n.type === 'notice' && document.visibilityState === 'visible') showNotice(n); } catch {} };
+})();
 async function checkUpdates(force) {
   UPD = await (force ? api('/api/update/check', {}) : api('/api/update')).catch(() => UPD);
   if (force) toast(UPD?.available ? `SchoolOS ${UPD.latest} is available` : UPD?.error ? 'Could not check: ' + UPD.error : 'SchoolOS is up to date ✓');
@@ -591,7 +623,7 @@ function renderSetExtras() {
       <div class="cz-row"><span>Shows the time and what's next</span><button class="btn small ghost" onclick="lock()">Lock now</button></div></div>
     <div><h4>Notifications</h4>
       <div class="cz-row"><span>Windows notifications</span>${sw('notify')}</div>
-      <p class="note" style="margin-top:8px">New grades and homework after each sync, what is due tomorrow (after 16:00), and tests in the next 3 days.</p>
+      <p class="note" style="margin-top:8px">New grades and homework after each sync, room changes, what is due tomorrow (after 16:00) and tests in the next 3 days. While SchoolOS is on screen they pop up inside it; Windows keeps them all in its notification centre (Win+N).</p>
       <div style="margin-top:10px"><button class="btn small" id="notifyTest">Send a test notification</button></div>
       <h4 style="margin-top:20px">Your school</h4>
       <select class="input" id="xSchool">${SCHOOLS.map(s => `<option ${mySchool().n === s.n ? 'selected' : ''}>${esc(s.n)}</option>`).join('')}</select>
@@ -613,7 +645,7 @@ function renderSetExtras() {
   $('#xRestore').onclick = () => $('#restoreFile').click();
   $('#updCheck').onclick = () => checkUpdates(true);
   if ($('#updGo')) $('#updGo').onclick = async () => { const r = await api('/api/update/install', {}); if (r.error) return toast(r.error); toast('Updating… SchoolOS restarts in about a minute.'); $('#updGo').disabled = true; $('#updGo').textContent = 'Updating…'; };
-  $('#notifyTest').onclick = () => { api('/api/notify/test', {}); toast('Sent: look at the bottom right of your screen'); };
+  $('#notifyTest').onclick = () => api('/api/notify/test', {});
   $('#xSchool').onchange = async e => { await saveProfile({ school: e.target.value }); weather.at = 0; weather.data = null; toast('School saved ✓'); renderWidgets(); };
 }
 document.addEventListener('click', e => {
