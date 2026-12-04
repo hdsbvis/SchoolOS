@@ -187,3 +187,8 @@ html.focusing .rail{opacity:0;pointer-events:none}
 .upd pre{white-space:pre-wrap;font:inherit;color:var(--muted);max-height:120px;overflow:auto;margin-top:6px}
 
 @media (max-width:1300px){.widgets{grid-template-columns:repeat(2,1fr)}.grade-tools{grid-template-columns:1fr}.ext-grid{grid-template-columns:1fr}}
+/* 1.3: timetable changes */
+.tt .les.moved{border-color:rgba(255,255,255,.35)}
+.tt .les.moved em{font-style:normal;color:var(--text,#fff);font-weight:600;border-bottom:1px dashed currentColor}
+.tt .les.cancelled{opacity:.55;cursor:default}
+.tt .les.cancelled b{text-decoration:line-through}

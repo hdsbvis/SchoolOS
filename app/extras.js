@@ -66,8 +66,11 @@ function nextSchoolDay() { for (let i = 0; i < 10; i++) { const k = dkey(addDays
 function lessonHTML(l) {
   const now = Date.now(), s = new Date(l.start), e = new Date(l.end), cur = s <= now && now < e;
   const test = testsOn(dkey(s)).some(a => a.course === l.course);
-  return `<div class="les ${e < now ? 'past' : ''} ${cur ? 'now' : ''} ${test ? 'has-test' : ''}" style="${cur ? `--p:${((now - s) / (e - s) * 100).toFixed(1)}%` : ''}" data-open="lesson:${l.i}" title="${esc(subjOf(l.course) + (test ? ' · test today' : ''))}"><b>${esc(subjOf(l.course))}</b><span>${hm(l.start)}${l.room ? ' · ' + esc(l.room) : ''}</span></div>`;
+  const moved = l.roomWas && l.roomWas !== l.room;
+  return `<div class="les ${e < now ? 'past' : ''} ${cur ? 'now' : ''} ${test ? 'has-test' : ''} ${moved ? 'moved' : ''}" style="${cur ? `--p:${((now - s) / (e - s) * 100).toFixed(1)}%` : ''}" data-open="lesson:${l.i}" title="${esc(subjOf(l.course) + (test ? ' · test today' : '') + (moved ? ' · room changed, was ' + l.roomWas : ''))}"><b>${esc(subjOf(l.course))}</b><span>${hm(l.start)}${l.room ? ' · ' + (moved ? '<em>' + esc(l.room) + '</em>' : esc(l.room)) : ''}</span></div>`;
 }
+// lessons that disappeared from the timetable since the last sync (cancelled)
+const cancelledOn = k => (D.cancelled || []).filter(c => dkey(new Date(c.start)) === k);
 const W = {
   today() {
     if (!TT().length) return `<div class="grow sm">Your timetable shows up here after the next sync.</div><div class="wfoot"><button class="btn small" onclick="$('#syncBtn').click()">Sync now</button></div>`;
@@ -75,6 +78,7 @@ const W = {
     const label = d.i === 0 ? 'Today' : d.i === 1 ? 'Tomorrow' : fmt(d.key, { weekday: 'long' });
     let html = '', prev = null;
     for (const l of d.L) { if (prev && new Date(l.start) - new Date(prev.end) >= 15 * 6e4) html += '<div class="gap"></div>'; html += lessonHTML(l); prev = l; }
+    for (const c of cancelledOn(d.key)) html += `<div class="les cancelled" title="No longer on your timetable"><b>${esc(subjOf(c.course))}</b><span>${hm(c.start)} · cancelled</span></div>`;
     return `<div class="sm" style="margin:-4px 0 10px">${label} · ${d.L.length} lessons · ${hm(d.L[0].start)}–${hm(d.L.at(-1).end)}</div><div class="tt">${html}</div>`;
   },
   next() {
@@ -514,7 +518,7 @@ setInterval(() => { if (P.lockAfter > 0 && !locked && !F.running && Date.now() -
 
 /* ---------- settings: desktop, notifications, updates, school ---------- */
 const WALLS = [['none', 'None', '#111'], ['drift', 'Drift', 'radial-gradient(circle at 25% 30%,#4b5bd6,transparent 60%),radial-gradient(circle at 80% 70%,#c04b9c,transparent 60%),#05060c'], ['stars', 'Stars', 'radial-gradient(1px 1px at 20% 30%,#fff,transparent),radial-gradient(1px 1px at 70% 60%,#fff,transparent),radial-gradient(1px 1px at 40% 80%,#fff,transparent),#05060f'], ['waves', 'Waves', 'radial-gradient(ellipse at 50% 110%,#3a5bc9,transparent 60%),#02030a'], ['mono', 'Lines', 'repeating-linear-gradient(115deg,#222 0 2px,#0a0a0a 2px 12px)'], ['image', 'My picture', '#1a1a1d']];
-let UPD = null;
+let UPD = null, AUTO = { available: false, on: false };
 async function checkUpdates(force) {
   UPD = await (force ? api('/api/update/check', {}) : api('/api/update')).catch(() => UPD);
   if (force) toast(UPD?.available ? `SchoolOS ${UPD.latest} is available` : UPD?.error ? 'Could not check: ' + UPD.error : 'SchoolOS is up to date ✓');
@@ -544,8 +548,16 @@ function renderSetExtras() {
       <div class="cz-row"><span>Install updates automatically</span>${sw('autoUpdate')}</div>
       <div class="upd ${u.available ? 'avail' : ''}">${u.available ? `<b>SchoolOS ${esc(u.latest)} is available.</b>${u.notes ? `<pre>${esc(u.notes)}</pre>` : ''}` : u.error ? 'Could not check for updates: ' + esc(u.error) : u.checkedAt ? `Up to date · checked ${ago(u.checkedAt)}` : 'Not checked yet'}</div>
       <div style="display:flex;gap:8px;margin-top:10px">${u.available ? `<button class="btn small primary" id="updGo" ${u.installed ? '' : 'disabled title="Only for copies installed with SchoolOS-Setup.exe"'}>Update now</button>` : ''}<button class="btn small ghost" id="updCheck">Check now</button></div>
-      ${u.available && !u.installed ? `<p class="note">This copy wasn't installed with the installer, so it can't update itself. <a href="${esc(u.page || 'https://github.com/hdsbvis/SchoolOS/releases/latest')}" target="_blank" rel="noopener">Download it from GitHub</a>.</p>` : ''}</div>
+      ${u.available && !u.installed ? `<p class="note">This copy wasn't installed with the installer, so it can't update itself. <a href="${esc(u.page || 'https://github.com/hdsbvis/SchoolOS/releases/latest')}" target="_blank" rel="noopener">Download it from GitHub</a>.</p>` : ''}
+      <h4 style="margin-top:20px">This computer</h4>
+      <div class="cz-row"><span>Start SchoolOS with Windows</span>${AUTO.available ? `<button class="switch ${AUTO.on ? 'on' : ''}" id="xAuto"></button>` : '<span class="note">installed copies only</span>'}</div>
+      ${window.SchoolOSApp?.native ? `<div class="cz-row"><span>Small always-on-top widget</span><button class="btn small ghost" onclick="SchoolOSApp.send('mini')">Mini widget</button></div>` : ''}
+      <div class="cz-row"><span>Backup</span><span style="display:flex;gap:6px"><a class="btn small ghost" href="/api/backup" download>Save</a><button class="btn small ghost" id="xRestore">Restore</button></span></div>
+      <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
+      <p class="note" style="margin-top:8px">The backup has your settings, look, widgets, to-dos, flashcards, practice tests and wallpaper. Grades and homework come back with a sync.</p></div>
   </div>`;
+  if ($('#xAuto')) $('#xAuto').onclick = async () => { AUTO = await api('/api/autostart', { on: !AUTO.on }); toast(AUTO.on ? 'SchoolOS starts with Windows ✓' : 'SchoolOS no longer starts with Windows'); renderSetExtras(); };
+  $('#xRestore').onclick = () => $('#restoreFile').click();
   $('#updCheck').onclick = () => checkUpdates(true);
   if ($('#updGo')) $('#updGo').onclick = async () => { const r = await api('/api/update/install', {}); if (r.error) return toast(r.error); toast('Updating… SchoolOS restarts in about a minute.'); $('#updGo').disabled = true; $('#updGo').textContent = 'Updating…'; };
   $('#notifyTest').onclick = () => { api('/api/notify/test', {}); toast('Sent: look at the bottom right of your screen'); };
@@ -558,6 +570,17 @@ document.addEventListener('click', e => {
   if (w) { if (w.dataset.wall === 'image') return $('#wallFile').click(); setPref('wall', w.dataset.wall); renderSetExtras(); }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'restoreFile' && e.target.files[0]) {
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let b; try { b = JSON.parse(rd.result); } catch { return toast('That file is not a SchoolOS backup'); }
+      if (!confirm(`Restore the backup from ${b.created ? new Date(b.created).toLocaleDateString('en-GB') : 'this file'}? It replaces your current settings, widgets, to-dos and study material.`)) return;
+      const r = await api('/api/restore', b); if (r.error) return toast(r.error);
+      toast('Backup restored ✓ Reloading…'); setTimeout(() => location.reload(), 900);
+    };
+    rd.readAsText(e.target.files[0]); e.target.value = '';
+    return;
+  }
   if (e.target.id !== 'wallFile' || !e.target.files[0]) return;
   const f = e.target.files[0]; if (f.size > 12 * 1024 * 1024) return toast('That picture is too big (max 12 MB)');
   const rd = new FileReader();
@@ -570,8 +593,17 @@ window.onShow = v => {
   if (v === 'overview') renderWidgets();
   if (v === 'grades') renderGradeTools();
   if (v === 'ai') loadStudy();
-  if (v === 'settings') { renderSetExtras(); if (!UPD) checkUpdates(false); }
+  if (v === 'settings') { renderSetExtras(); if (!UPD) checkUpdates(false); api('/api/autostart').then(a => { AUTO = a || AUTO; renderSetExtras(); }).catch(() => {}); }
   if (v === 'calendar' && calMode === 'week') renderWeek();
+};
+
+// commands from the app window: tray menu, notification buttons, schoolos: links
+window.schoolosCommand = cmd => {
+  const [verb, ...rest] = String(cmd).split(':'), arg = rest.join(':');
+  if (verb === 'tab' && $('#v-' + arg)) return show(arg);
+  if (verb === 'assignment' && D.assignments?.some(a => a.id === arg)) { show('assignments'); return openSheet('a', arg); }
+  if (verb === 'focus') return openFocus(arg && D.assignments?.some(a => a.id === arg) ? arg : undefined);
+  if (verb === 'search' && typeof openLauncher === 'function') return openLauncher();
 };
 window.onRender = () => { renderWidgets(); renderGradeTools(); renderStudy(); if (calMode === 'week') renderWeek(); };
 

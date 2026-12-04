@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SchoolOS mini</title>
+<!-- The small always-on-top widget (tray menu › Mini widget). Reads the same local data as the main app. -->
+<style>
+:root{--accent:#fff;--muted:rgba(255,255,255,.55);--line:rgba(255,255,255,.12)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#fff;font:14px/1.35 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
+body{padding:16px 16px 12px;display:flex;flex-direction:column;gap:12px}
+.clock{display:flex;align-items:baseline;justify-content:space-between}
+.clock b{font-size:40px;font-weight:300;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.clock span{color:var(--muted);font-size:12.5px;text-align:right}
+.card{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.035);cursor:pointer;transition:border-color .2s}
+.card:hover{border-color:rgba(255,255,255,.3)}
+.lbl{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.big{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm{color:var(--muted);font-size:12.5px}
+.bar{height:3px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:0}
+.list::-webkit-scrollbar{width:0}
+.it{display:flex;gap:9px;align-items:flex-start;padding:7px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.it:last-child{border-bottom:0}
+.ck{flex:0 0 16px;height:16px;border-radius:50%;border:1.5px solid rgba(255,255,255,.5);margin-top:2px;cursor:pointer}
+.ck:hover{background:rgba(255,255,255,.25)}
+.it b{font-weight:600;font-size:13px;display:block}
+.it span{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+.tag,.it b .tag{display:inline;max-width:none;font-size:10.5px;border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:5px;color:var(--muted)}
+.btns{display:flex;gap:8px}
+button{flex:1;font:inherit;font-size:12.5px;font-weight:600;color:#fff;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:7px 0;cursor:pointer}
+button:hover{background:rgba(255,255,255,.16)}
+button.primary{background:var(--accent);color:#000;border-color:transparent}
+.empty{color:var(--muted);font-size:12.5px;padding:6px 4px}
+</style>
+</head>
+<body>
+<div class="clock"><b id="time">--:--</b><span id="date"></span></div>
+<div class="card" id="lesson" data-cmd="tab:overview"><div class="lbl" id="lesLbl">Next lesson</div><div class="big" id="lesName">…</div><div class="sm" id="lesSub"></div><div class="bar" id="lesBar" hidden><i id="lesP"></i></div></div>
+<div class="card" id="test" data-cmd="tab:assignments"><div class="lbl">Next test</div><div class="big" id="testName">…</div><div class="sm" id="testSub"></div></div>
+<div class="lbl" style="margin:2px 0 -6px" id="dueLbl">Due soon</div>
+<div class="list" id="due"></div>
+<div class="btns"><button class="primary" data-cmd="focus">Focus</button><button data-cmd="show">Open SchoolOS</button></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const send = c => window.chrome?.webview?.postMessage('cmd:' + c);
+const dkey = d => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+const hm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const isTest = a => /test|exam|quiz|klausur|prüf/i.test(a.type + ' ' + a.title);
+const dayName = k => { const t = dkey(Date.now()), m = dkey(Date.now() + 864e5); return k === t ? 'Today' : k === m ? 'Tomorrow' : new Date(k + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
+let D = { assignments: [], courses: {}, timetable: [], done: {} };
+
+async function load() {
+  try {
+    D = await fetch('/api/data').then(r => r.json());
+    const P = await fetch('/api/prefs').then(r => r.json()).catch(() => ({}));
+    if (P?.accent) document.documentElement.style.setProperty('--accent', P.accent);
+  } catch {}
+  render();
+}
+function subj(code) { return D.courses?.[code]?.subject || code; }
+function render() {
+  const now = Date.now();
+  // lesson: the one running now, or the next one
+  const L = (D.timetable || []);
+  const cur = L.find(l => new Date(l.start) <= now && now < new Date(l.end)), nx = L.find(l => new Date(l.start) > now);
+  const l = cur || nx;
+  if (!l) { $('#lesLbl').textContent = 'Lessons'; $('#lesName').textContent = L.length ? 'No more lessons' : 'Sync to load your timetable'; $('#lesSub').textContent = ''; $('#lesBar').hidden = true; }
+  else {
+    const mins = t => { const m = Math.round((new Date(t) - now) / 6e4); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : Math.round(m / 1440) + ' days'; };
+    $('#lesLbl').textContent = cur ? 'Now' : 'Next lesson · in ' + mins(l.start);
+    $('#lesName').textContent = subj(l.course);
+    const moved = l.roomWas && l.roomWas !== l.room;
+    $('#lesSub').innerHTML = `${hm(l.start)}–${hm(l.end)}${l.room ? ' · Room ' + esc(l.room) : ''}${moved ? ` <span class="tag">moved from ${esc(l.roomWas)}</span>` : ''}${cur && nx ? ' · then ' + esc(subj(nx.course)) : ''}`;
+    $('#lesBar').hidden = !cur;
+    if (cur) $('#lesP').style.width = ((now - new Date(cur.start)) / (new Date(cur.end) - new Date(cur.start)) * 100).toFixed(1) + '%';
+  }
+  const today = dkey(now);
+  const open = (D.assignments || []).filter(a => !D.done?.[a.id] && a.due >= today).sort((a, b) => a.due.localeCompare(b.due));
+  const t = open.find(isTest);
+  if (t) {
+    const days = Math.round((new Date(t.due + 'T12:00') - new Date(today + 'T12:00')) / 864e5);
+    $('#testName').textContent = t.subject; $('#testSub').textContent = (days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : 'In ' + days + ' days') + ' · ' + t.title;
+    $('#test').dataset.cmd = 'assignment:' + t.id;
+  } else { $('#testName').textContent = 'No tests'; $('#testSub').textContent = 'Nothing scheduled'; $('#test').dataset.cmd = 'tab:assignments'; }
+  const soon = open.filter(a => a.due <= dkey(now + 3 * 864e5));
+  $('#dueLbl').textContent = soon.length ? `Due in the next 3 days · ${soon.length}` : 'Due soon';
+  $('#due').innerHTML = soon.length ? soon.map(a => `<div class="it" data-cmd="assignment:${esc(a.id)}"><div class="ck" data-done="${esc(a.id)}" title="Mark done"></div><div><b>${esc(a.subject)}${isTest(a) ? '<span class="tag">test</span>' : ''}</b><span>${esc(dayName(a.due))} · ${esc(a.title)}</span></div></div>`).join('') : '<div class="empty">Nothing due in the next 3 days.</div>';
+}
+function tick() {
+  const n = new Date();
+  $('#time').textContent = n.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  $('#date').innerHTML = n.toLocaleDateString('en-GB', { weekday: 'long' }) + '<br>' + n.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+}
+document.addEventListener('click', async e => {
+  const d = e.target.closest('[data-done]');
+  if (d) {
+    e.stopPropagation();
+    await fetch('/api/done', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: d.dataset.done, done: true }) });
+    send('reload');   // the main window updates too
+    return load();
+  }
+  const c = e.target.closest('[data-cmd]'); if (c) send(c.dataset.cmd);
+});
+tick(); setInterval(tick, 1000);
+load(); setInterval(load, 60000); setInterval(render, 15000);
+</script>
+</body>
+</html>

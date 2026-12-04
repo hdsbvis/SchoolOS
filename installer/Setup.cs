@@ -18,11 +18,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SchoolOS Setup")]
 [assembly: AssemblyProduct("SchoolOS")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 static class Setup
 {
-    public const string Version = "1.2.0";
+    public const string Version = "1.3.0";
     public const string AppName = "SchoolOS";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SchoolOS";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -155,6 +155,10 @@ static class Setup
             if (run != null && (run.GetValue(AppName) as string ?? "").IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0) run.DeleteValue(AppName, false);
         if (TaskPointsTo(dir)) Run("schtasks.exe", "/Delete /F /TN \"" + TaskName + "\"");
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+        // the schoolos: links (notification buttons), if they point at this copy
+        using (var cmd = Registry.CurrentUser.OpenSubKey(@"Software\Classes\schoolos\shell\open\command"))
+            if (cmd != null && (cmd.GetValue("") as string ?? "").IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0)
+            { cmd.Close(); Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\schoolos", false); }
         // this exe lives in the folder: delete the folder a moment after we exit
         Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + dir + "\"") { CreateNoWindow = true, UseShellExecute = false });
     }

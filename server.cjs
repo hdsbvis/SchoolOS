@@ -67,6 +67,7 @@ async function runSync(reason, interactive = false) {
         data.grades.forEach(g => { if (!knownG.has(g.id + g.grade)) g.isNew = true; });
       }
       if (!data.timetable?.length && old?.timetable?.length) data.timetable = old.timetable; // keep the timetable if it could not be read this time
+      if (old && old.diary?.length) try { X.markChanges(data, old); } catch (e) { log('timetable compare failed: ' + e.message); }
       writeJSON(DATA, data);
       if (old && old.diary?.length) try { X.afterSync(data); } catch (e) { log('notify failed: ' + e.message); }
       state.lastSync = data.updated; state.lastError = null; saveState();

@@ -16,7 +16,13 @@ module.exports = function extras(ctx) {
 
   /* ---------- Windows notifications (toasts) ---------- */
   const icon = [path.join(ROOT, 'tools', 'SchoolOS.ico'), path.join(ROOT, 'launcher', 'SchoolOS.ico')].find(f => fs.existsSync(f)) || '';
-  function notify(title, body) {
+  const xa = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  // opts.launch: schoolos: link opened when the toast is clicked; opts.actions: [{ label, uri }] buttons (max 3)
+  function toastXml(title, body, opts = {}) {
+    const acts = (opts.actions || []).slice(0, 3).map(a => `<action content="${xa(a.label)}" activationType="protocol" arguments="${xa(a.uri)}"/>`).join('');
+    return `<toast activationType="protocol" launch="${xa(opts.launch || 'schoolos:open')}"><visual><binding template="ToastGeneric"><text>${xa(title)}</text><text>${xa(body)}</text></binding></visual>${acts ? '<actions>' + acts + '</actions>' : ''}</toast>`;
+  }
+  function notify(title, body, opts) {
     if (prefs().notify === false || process.env.SCHOOLOS_NO_TOASTS) return;
     // the AppUserModelId registry key makes the toast show "SchoolOS" and its icon instead of "PowerShell"
     const script = `$ErrorActionPreference='Stop'
@@ -27,22 +33,52 @@ Set-ItemProperty $k DisplayName 'SchoolOS'
 if ($j.icon) { Set-ItemProperty $k IconUri $j.icon }
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
-$e = [Security.SecurityElement]
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument
-$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$($e::Escape($j.title))</text><text>$($e::Escape($j.body))</text></binding></visual></toast>")
+$x.LoadXml($j.xml)
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${AUMID}').Show([Windows.UI.Notifications.ToastNotification]::new($x))`;
     const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
     p.on('error', () => {}); p.stderr.on('data', d => log('toast failed: ' + String(d).trim().slice(0, 200)));
-    p.stdin.end(JSON.stringify({ title: String(title).slice(0, 120), body: String(body).slice(0, 300), icon }));
+    p.stdin.end(JSON.stringify({ xml: toastXml(String(title).slice(0, 120), String(body).slice(0, 300), opts), icon }));
     log('notified: ' + title);
   }
 
   // after every sync: new grades and new assignments
+  const enc = encodeURIComponent;
   function afterSync(data) {
     const g = (data.grades || []).filter(x => x.isNew), a = (data.assignments || []).filter(x => x.isNew);
-    if (g.length === 1) notify(`New grade in ${g[0].subject}: ${g[0].grade}/10`, g[0].title || '');
-    else if (g.length > 1) notify(`${g.length} new grades`, g.slice(0, 4).map(x => `${x.subject} ${x.grade}`).join(' · '));
-    if (a.length) notify(a.length === 1 ? `New: ${a[0].subject}` : `${a.length} new assignments`, a.length === 1 ? `${a[0].title} · due ${a[0].due}` : a.slice(0, 4).map(x => x.subject + ': ' + x.title).join(' · '));
+    if (g.length === 1) notify(`New grade in ${g[0].subject}: ${g[0].grade}/10`, g[0].title || '', { launch: 'schoolos:tab?grades' });
+    else if (g.length > 1) notify(`${g.length} new grades`, g.slice(0, 4).map(x => `${x.subject} ${x.grade}`).join(' · '), { launch: 'schoolos:tab?grades' });
+    if (a.length === 1) notify(`New: ${a[0].subject}`, `${a[0].title} · due ${a[0].due}`, { launch: 'schoolos:assignment?' + enc(a[0].id), actions: [{ label: 'Open', uri: 'schoolos:assignment?' + enc(a[0].id) }, { label: 'Mark done', uri: 'schoolos:done?' + enc(a[0].id) }] });
+    else if (a.length) notify(`${a.length} new assignments`, a.slice(0, 4).map(x => x.subject + ': ' + x.title).join(' · '), { launch: 'schoolos:tab?assignments' });
+    const ch = data.changes || [];
+    const when = l => new Date(l.start).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    const subj = l => data.courses?.[l.course]?.subject || l.course;
+    if (ch.length === 1) notify(ch[0].kind === 'room' ? `Room change: ${subj(ch[0])}` : `Cancelled: ${subj(ch[0])}`, ch[0].kind === 'room' ? `${when(ch[0])} is now in ${ch[0].room} (was ${ch[0].roomWas})` : `${when(ch[0])} is no longer on your timetable`, { launch: 'schoolos:tab?calendar' });
+    else if (ch.length > 1) notify(`${ch.length} timetable changes`, ch.slice(0, 4).map(c => `${subj(c)} ${when(c)}: ${c.kind === 'room' ? 'room ' + c.room : 'cancelled'}`).join(' · '), { launch: 'schoolos:tab?calendar' });
+  }
+  // compare the new timetable with the last one for the coming 7 days: room changes and lessons that disappeared
+  function markChanges(data, old) {
+    const now = Date.now(), until = now + 7 * 864e5;
+    const neu = data.timetable || [], prev = old?.timetable || [];
+    data.changes = [];
+    if (!neu.length || !prev.length) return;
+    const key = l => l.course + '|' + l.start;
+    const before = new Map(prev.map(l => [key(l), l]));
+    const lastNew = Math.max(...neu.map(l => +new Date(l.start)));
+    for (const l of neu) {
+      const t = +new Date(l.start), o = before.get(key(l));
+      if (o?.roomWas && o.room === l.room) l.roomWas = o.roomWas;   // keep the note until the lesson is over
+      if (t < now || t > until || !o || !o.room || !l.room || o.room === l.room) continue;
+      l.roomWas = o.room;
+      data.changes.push({ kind: 'room', course: l.course, start: l.start, room: l.room, roomWas: o.room });
+    }
+    const now7 = new Set(neu.map(key));
+    for (const o of prev) {
+      const t = +new Date(o.start);
+      if (t < now || t > until || t > lastNew || now7.has(key(o))) continue;
+      data.changes.push({ kind: 'cancelled', course: o.course, start: o.start, room: o.room });
+    }
+    data.cancelled = (old.cancelled || []).filter(c => +new Date(c.start) > now).concat(data.changes.filter(c => c.kind === 'cancelled'));
   }
   // once a day after 16:00: what is due tomorrow and tests in the next 3 days
   function dailyReminder() {
@@ -213,6 +249,12 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
       fs.writeFileSync(WALL + '.' + m[1].replace('jpeg', 'jpg'), Buffer.from(m[2], 'base64'));
       return send(res, 200, { ok: true }), true;
     }
+    // calls that change the computer itself only come from SchoolOS (its own pages or the app window), never from a website
+    const foreign = req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin);
+    if (p === '/api/quit' && post) { if (foreign) return send(res, 403, { error: 'no' }), true; send(res, 200, { ok: true }); log('quit from the app'); setTimeout(() => process.exit(0), 200); return true; }
+    if (p === '/api/autostart') { if (post && foreign) return send(res, 403, { error: 'no' }), true; const b = post ? await readBody(req) : {}; return send(res, 200, await autostart(post ? !!b.on : undefined)), true; }
+    if (p === '/api/backup' && !post) { res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="SchoolOS backup ${new Date().toISOString().slice(0, 10)}.json"` }); res.end(JSON.stringify(backup())); return true; }
+    if (p === '/api/restore' && post) { if (foreign) return send(res, 403, { error: 'no' }), true; try { restore(await bigBody(req, 20e6)); return send(res, 200, { ok: true }), true; } catch (e) { return send(res, 400, { error: e.message }), true; } }
     if (p === '/api/media' && post) { const b = await readBody(req); mediaKey(b.key); return send(res, 200, { ok: true }), true; }
     if (p === '/api/notify/test' && post) { notify('SchoolOS notifications are on', 'You will hear about new grades, new homework and what is due tomorrow.'); return send(res, 200, { ok: true }), true; }
     if (p === '/api/update' && !post) return send(res, 200, { version: VERSION, installed: installed(), ...(state.update || {}) }), true;
@@ -240,10 +282,49 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
     return false;
   }
 
+  function dueCounts() {
+    const data = readJSON(DATA, null); if (!data) return null;
+    const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const t = new Date(), m = new Date(); m.setDate(m.getDate() + 1);
+    const open = (data.assignments || []).filter(x => !state.done?.[x.id]);
+    return { today: open.filter(x => x.due === iso(t)).length, tomorrow: open.filter(x => x.due === iso(m)).length };
+  }
+
+  /* ---------- start with Windows (only for an installed copy) ---------- */
+  const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  const EXE = path.join(ROOT, 'SchoolOS.exe');
+  function reg(args) {
+    return new Promise(res => { const p = spawn('reg.exe', args, { windowsHide: true }); let out = ''; p.stdout.on('data', d => out += d); p.on('error', () => res({ code: 1, out })); p.on('close', code => res({ code, out })); });
+  }
+  async function autostart(on) {
+    if (on === true) await reg(['add', RUN, '/v', 'SchoolOS', '/t', 'REG_SZ', '/d', '"' + EXE + '"', '/f']);
+    if (on === false) await reg(['delete', RUN, '/v', 'SchoolOS', '/f']);
+    const q = await reg(['query', RUN, '/v', 'SchoolOS']);
+    return { available: fs.existsSync(EXE) && installed(), on: q.code === 0 && q.out.toLowerCase().includes(EXE.toLowerCase()) };
+  }
+
+  /* ---------- backup and restore of everything that can't be synced again ---------- */
+  const BACKUP_STATE = ['prefs', 'profile', 'done', 'decks', 'quizzes'];
+  function backup() {
+    const out = { app: 'SchoolOS', version: VERSION, created: new Date().toISOString(), state: {}, store };
+    for (const k of BACKUP_STATE) if (state[k] !== undefined) out.state[k] = state[k];
+    const w = ['jpg', 'png', 'webp', 'gif'].map(e => WALL + '.' + e).find(f => fs.existsSync(f));
+    if (w) out.wallpaper = 'data:image/' + path.extname(w).slice(1).replace('jpg', 'jpeg') + ';base64,' + fs.readFileSync(w).toString('base64');
+    return out;
+  }
+  function restore(b) {
+    if (!b || b.app !== 'SchoolOS' || typeof b.state !== 'object') throw new Error('This is not a SchoolOS backup file.');
+    for (const k of BACKUP_STATE) if (b.state[k] !== undefined) state[k] = b.state[k];
+    if (b.store && typeof b.store === 'object') { store = b.store; writeJSON(STORE, store); }
+    const m = String(b.wallpaper || '').match(/^data:image\/(jpeg|png|webp|gif);base64,(.+)$/);
+    if (m) { for (const e of ['jpg', 'png', 'webp', 'gif']) try { fs.unlinkSync(WALL + '.' + e); } catch {} fs.writeFileSync(WALL + '.' + m[1].replace('jpeg', 'jpg'), Buffer.from(m[2], 'base64')); }
+    saveState();
+  }
+
   function start() {
     setTimeout(checkUpdate, 15e3);
     setInterval(checkUpdate, 12 * 3600e3);
     setInterval(dailyReminder, 10 * 60e3); setTimeout(dailyReminder, 60e3);
   }
-  return { route, afterSync, start, notify, VERSION, statusInfo: () => ({ version: VERSION, root: ROOT, update: state.update || null }) };
+  return { route, afterSync, start, notify, VERSION, markChanges, statusInfo: () => ({ version: VERSION, root: ROOT, update: state.update || null, due: dueCounts() }) };
 };
