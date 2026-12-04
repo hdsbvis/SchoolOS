@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SchoolOS</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SchoolOS">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -235,7 +242,7 @@ tbody tr.click:hover{background:rgba(255,255,255,.04);transform:none}
 details summary{cursor:pointer;color:var(--muted);font-size:13px;list-style:none;margin-top:8px}
 details summary:hover{color:#fff}
 
-.toast{position:fixed;z-index:60;left:50%;bottom:28px;transform:translate(-50%,30px);opacity:0;padding:12px 20px;border-radius:999px;background:rgba(255,255,255,.95);color:#000;font-size:14px;font-weight:500;box-shadow:0 0 40px rgba(255,255,255,.35);transition:all .5s var(--ease);pointer-events:none}
+.toast{position:fixed;z-index:2100;left:50%;bottom:28px;transform:translate(-50%,30px);opacity:0;padding:12px 20px;border-radius:999px;background:rgba(255,255,255,.95);color:#000;font-size:14px;font-weight:500;box-shadow:0 0 40px rgba(255,255,255,.35);transition:all .5s var(--ease);pointer-events:none}
 .toast.show{transform:translate(-50%,0);opacity:1}
 
 .empty{color:var(--muted);text-align:center;padding:50px 20px;border:1px dashed var(--line-2);border-radius:22px}
@@ -1239,7 +1246,7 @@ function renderSettings(){
 }
 $('#keyForm').onsubmit=async e=>{e.preventDefault();const key=$('#apiKey').value.trim();if(!key)return toast('Paste your API key first');const r=await api('/api/apikey',{key});$('#apiKey').value='';if(r.error)return toast(r.error);toast('API key saved ✓');refreshStatus()};
 $('#keyRemove').onclick=async()=>{await api('/api/apikey',{key:''});toast('API key removed');refreshStatus()};
-$('#connectBtn').onclick=async()=>{const r=await api('/api/connect',{});if(r.error)return toast(r.error);toast('Sign in in the window that just opened');watchSync()};
+$('#connectBtn').onclick=async()=>{const r=await api('/api/connect',{});if(r.error)return toast(r.error);if(r.remote)openRemoteSignin();else toast('Sign in in the window that just opened');watchSync()};
 $('#disconnectBtn').onclick=async()=>{await api('/api/disconnect',{});toast('Disconnected from MySchool');refreshStatus()};
 $('#syncNow').onclick=$('#syncBtn').onclick=async()=>{await api('/api/sync',{});toast('Syncing with MySchool…');watchSync()};
 let wasSyncing=false;
@@ -1316,7 +1323,7 @@ document.addEventListener('click',async e=>{
   if(a==='name'){ const v=$('#suName').value.trim(); if(!v) return toast('Type your name first'); SU.name=v; await saveProfile({name:v}); return suGo(1); }
   if(a==='connect'){
     const r=await api('/api/connect',{}); if(r.error){ SU.school='err'; STATUS.lastError=r.error; return renderSetup(); }
-    SU.school='wait'; renderSetup();
+    SU.school='wait'; renderSetup(); if(r.remote) openRemoteSignin();
     const t=setInterval(async()=>{
       await refreshStatus(); if(SU_STEPS[SU.step]==='school') renderSetup();
       if(!STATUS.syncing){ clearInterval(t); await loadData(); SU.school=STATUS.hasLogin&&!STATUS.lastError?'ok':'err'; if(SU_STEPS[SU.step]==='school') renderSetup(); }

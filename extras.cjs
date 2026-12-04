@@ -8,9 +8,9 @@ const VERSION = (() => { try { return require('./package.json').version; } catch
 const AUMID = 'SchoolOS';
 
 module.exports = function extras(ctx) {
-  const { ROOT, state, saveState, log, generate, jobs, readJSON, writeJSON, DATA, send, readBody, engineAvailable, courseLanguage } = ctx;
-  const STORE = path.join(ROOT, 'store.json');
-  const WALL = path.join(ROOT, 'wallpaper');
+  const { ROOT, DIR = ROOT, CLOUD = false, foreign, push, state, saveState, log, generate, jobs, readJSON, writeJSON, DATA, send, readBody, engineAvailable, courseLanguage } = ctx;
+  const STORE = path.join(DIR, 'store.json');
+  const WALL = path.join(DIR, 'wallpaper');
   let store = readJSON(STORE, {});
   const prefs = () => state.prefs || {};
 
@@ -30,7 +30,8 @@ module.exports = function extras(ctx) {
   function notify(title, body, opts) {
     if (prefs().notify === false) return;
     broadcast({ type: 'notice', title: String(title).slice(0, 120), body: String(body).slice(0, 300), launch: opts?.launch || 'schoolos:open', actions: (opts?.actions || []).slice(0, 3) });
-    if (process.env.SCHOOLOS_NO_TOASTS) return;
+    if (push) { push({ title: String(title).slice(0, 120), body: String(body).slice(0, 300), launch: opts?.launch || 'schoolos:open', actions: (opts?.actions || []).slice(0, 2) }); return; }   // on a server: to phones
+    if (process.env.SCHOOLOS_NO_TOASTS || process.platform !== 'win32') return;
     // the AppUserModelId registry key makes the toast show "SchoolOS" and its icon instead of "PowerShell"
     const script = `$ErrorActionPreference='Stop'
 $j = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -105,7 +106,7 @@ $x.LoadXml($j.xml)
 
   /* ---------- auto-update from GitHub releases ---------- */
   const newer = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-  const installed = () => fs.existsSync(path.join(ROOT, 'Uninstall SchoolOS.exe'));
+  const installed = () => !CLOUD && fs.existsSync(path.join(ROOT, 'Uninstall SchoolOS.exe'));
   let updating = null;
   async function checkUpdate() {
     try {
@@ -223,7 +224,7 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
   /* ---------- media keys (music widget) ---------- */
   const VK = { play: 0xB3, next: 0xB0, prev: 0xB1 };
   function mediaKey(k) {
-    const vk = VK[k]; if (!vk) return;
+    const vk = VK[k]; if (!vk || process.platform !== 'win32') return;
     const script = `Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);'; [W.K]::keybd_event(${vk},0,1,[UIntPtr]::Zero); [W.K]::keybd_event(${vk},0,3,[UIntPtr]::Zero)`;
     spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true }).on('error', () => {});
   }
@@ -257,16 +258,16 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
       return send(res, 200, { ok: true }), true;
     }
     // calls that change the computer itself only come from SchoolOS (its own pages or the app window), never from a website
-    const foreign = req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin);
+    const isForeign = foreign(req);
     if (p === '/api/events' && !post) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(': hello\n\n'); listeners.add(res); req.on('close', () => listeners.delete(res));
       return true;
     }
-    if (p === '/api/quit' && post) { if (foreign) return send(res, 403, { error: 'no' }), true; send(res, 200, { ok: true }); log('quit from the app'); setTimeout(() => process.exit(0), 200); return true; }
-    if (p === '/api/autostart') { if (post && foreign) return send(res, 403, { error: 'no' }), true; const b = post ? await readBody(req) : {}; return send(res, 200, await autostart(post ? !!b.on : undefined)), true; }
+    if (p === '/api/quit' && post) { if (isForeign || CLOUD) return send(res, 403, { error: 'no' }), true; send(res, 200, { ok: true }); log('quit from the app'); setTimeout(() => process.exit(0), 200); return true; }
+    if (p === '/api/autostart') { if (post && (isForeign || CLOUD)) return send(res, 403, { error: 'no' }), true; const b = post ? await readBody(req) : {}; return send(res, 200, await autostart(post ? !!b.on : undefined)), true; }
     if (p === '/api/backup' && !post) { res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="SchoolOS backup ${new Date().toISOString().slice(0, 10)}.json"` }); res.end(JSON.stringify(backup())); return true; }
-    if (p === '/api/restore' && post) { if (foreign) return send(res, 403, { error: 'no' }), true; try { restore(await bigBody(req, 20e6)); return send(res, 200, { ok: true }), true; } catch (e) { return send(res, 400, { error: e.message }), true; } }
+    if (p === '/api/restore' && post) { if (isForeign) return send(res, 403, { error: 'no' }), true; try { restore(await bigBody(req, 20e6)); return send(res, 200, { ok: true }), true; } catch (e) { return send(res, 400, { error: e.message }), true; } }
     if (p === '/api/media' && post) { const b = await readBody(req); mediaKey(b.key); return send(res, 200, { ok: true }), true; }
     if (p === '/api/notify/test' && post) { notify('SchoolOS notifications are on', 'You will hear about new grades, new homework and what is due tomorrow.'); return send(res, 200, { ok: true }), true; }
     if (p === '/api/update' && !post) return send(res, 200, { version: VERSION, installed: installed(), ...(state.update || {}) }), true;
@@ -338,5 +339,5 @@ Reply with ONLY a JSON array, no other text: [{"i":<question number>,"score":<nu
     setInterval(checkUpdate, 12 * 3600e3);
     setInterval(dailyReminder, 10 * 60e3); setTimeout(dailyReminder, 60e3);
   }
-  return { route, afterSync, start, notify, VERSION, markChanges, statusInfo: () => ({ version: VERSION, root: ROOT, update: state.update || null, due: dueCounts() }) };
+  return { route, afterSync, start, notify, VERSION, markChanges, statusInfo: () => ({ version: VERSION, root: ROOT, cloud: CLOUD, update: state.update || null, due: dueCounts() }) };
 };

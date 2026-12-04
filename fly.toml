@@ -1,0 +1,24 @@
+# Fly.io settings for a SchoolOS server. Change "app" to your own name, then follow docs/CLOUD.md.
+app = "schoolos-CHANGE-ME"
+primary_region = "cdg"   # Paris, close to Luxembourg
+swap_size_mb = 512      # extra room for Chromium while it signs in
+
+[build]
+
+[env]
+  TZ = "Europe/Luxembourg"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"   # it has to stay on to sync and send notifications
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[mounts]]
+  source = "schoolos_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

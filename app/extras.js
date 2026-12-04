@@ -622,8 +622,9 @@ function renderSetExtras() {
       <div class="cz-row"><span>Lock after</span>${seg('lockAfter', [[0, 'Off'], [5, '5 min'], [10, '10'], [15, '15'], [30, '30']])}</div>
       <div class="cz-row"><span>Shows the time and what's next</span><button class="btn small ghost" onclick="lock()">Lock now</button></div></div>
     <div><h4>Notifications</h4>
-      <div class="cz-row"><span>Windows notifications</span>${sw('notify')}</div>
-      <p class="note" style="margin-top:8px">New grades and homework after each sync, room changes, what is due tomorrow (after 16:00) and tests in the next 3 days. While SchoolOS is on screen they pop up inside it; Windows keeps them all in its notification centre (Win+N).</p>
+      <div class="cz-row"><span>${CLOUD ? 'Notifications' : 'Windows notifications'}</span>${sw('notify')}</div>
+      ${CLOUD ? `<div class="cz-row"><span>On this device</span>${PUSH.on ? '<span>On ✓</span>' : `<button class="btn small" id="pushOn">Turn on</button>`}</div>` : ''}
+      <p class="note" style="margin-top:8px">New grades and homework after each sync, room changes, what is due tomorrow (after 16:00) and tests in the next 3 days. ${CLOUD ? `Your SchoolOS server sends them to every phone and computer you turned them on for${PUSH.devices ? ` (${PUSH.devices} now)` : ''}. On an iPhone, add SchoolOS to your Home Screen first (Share › Add to Home Screen) and turn them on from there.` : 'While SchoolOS is on screen they pop up inside it; Windows keeps them all in its notification centre (Win+N).'}</p>
       <div style="margin-top:10px"><button class="btn small" id="notifyTest">Send a test notification</button></div>
       <h4 style="margin-top:20px">Your school</h4>
       <select class="input" id="xSchool">${SCHOOLS.map(s => `<option ${mySchool().n === s.n ? 'selected' : ''}>${esc(s.n)}</option>`).join('')}</select>
@@ -633,9 +634,10 @@ function renderSetExtras() {
       <div class="cz-row"><span>Install updates automatically</span>${sw('autoUpdate')}</div>
       <div class="upd ${u.available ? 'avail' : ''}">${u.available ? `<b>SchoolOS ${esc(u.latest)} is available.</b>${u.notes ? `<pre>${esc(u.notes)}</pre>` : ''}` : u.error ? 'Could not check for updates: ' + esc(u.error) : u.checkedAt ? `Up to date · checked ${ago(u.checkedAt)}` : 'Not checked yet'}</div>
       <div style="display:flex;gap:8px;margin-top:10px">${u.available ? `<button class="btn small primary" id="updGo" ${u.installed ? '' : 'disabled title="Only for copies installed with SchoolOS-Setup.exe"'}>Update now</button>` : ''}<button class="btn small ghost" id="updCheck">Check now</button></div>
-      ${u.available && !u.installed ? `<p class="note">This copy wasn't installed with the installer, so it can't update itself. <a href="${esc(u.page || 'https://github.com/hdsbvis/SchoolOS/releases/latest')}" target="_blank" rel="noopener">Download it from GitHub</a>.</p>` : ''}
-      <h4 style="margin-top:20px">This computer</h4>
-      <div class="cz-row"><span>Start SchoolOS with Windows</span>${AUTO.available ? `<button class="switch ${AUTO.on ? 'on' : ''}" id="xAuto"></button>` : '<span class="note">installed copies only</span>'}</div>
+      ${u.available && CLOUD ? `<p class="note">To update your SchoolOS server, deploy it again (see <a href="https://github.com/hdsbvis/SchoolOS/blob/main/docs/CLOUD.md" target="_blank" rel="noopener">the server guide</a>).</p>` : ''}
+      ${u.available && !u.installed && !CLOUD ? `<p class="note">This copy wasn't installed with the installer, so it can't update itself. <a href="${esc(u.page || 'https://github.com/hdsbvis/SchoolOS/releases/latest')}" target="_blank" rel="noopener">Download it from GitHub</a>.</p>` : ''}
+      <h4 style="margin-top:20px">${CLOUD ? 'Your SchoolOS server' : 'This computer'}</h4>
+      ${CLOUD ? `<div class="cz-row"><span>Syncs by itself every few hours, 06:00–22:00</span><form method="post" action="/logout" style="margin:0"><button class="btn small ghost">Sign out here</button></form></div>` : `<div class="cz-row"><span>Start SchoolOS with Windows</span>${AUTO.available ? `<button class="switch ${AUTO.on ? 'on' : ''}" id="xAuto"></button>` : '<span class="note">installed copies only</span>'}</div>`}
       ${window.SchoolOSApp?.native ? `<div class="cz-row"><span>Small always-on-top widget</span><button class="btn small ghost" onclick="SchoolOSApp.send('mini')">Mini widget</button></div>` : ''}
       <div class="cz-row"><span>Backup</span><span style="display:flex;gap:6px"><a class="btn small ghost" href="/api/backup" download>Save</a><button class="btn small ghost" id="xRestore">Restore</button></span></div>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
@@ -646,6 +648,7 @@ function renderSetExtras() {
   $('#updCheck').onclick = () => checkUpdates(true);
   if ($('#updGo')) $('#updGo').onclick = async () => { const r = await api('/api/update/install', {}); if (r.error) return toast(r.error); toast('Updating… SchoolOS restarts in about a minute.'); $('#updGo').disabled = true; $('#updGo').textContent = 'Updating…'; };
   $('#notifyTest').onclick = () => api('/api/notify/test', {});
+  if ($('#pushOn')) $('#pushOn').onclick = turnOnPush;
   $('#xSchool').onchange = async e => { await saveProfile({ school: e.target.value }); weather.at = 0; weather.data = null; toast('School saved ✓'); renderWidgets(); };
 }
 document.addEventListener('click', e => {
@@ -691,6 +694,77 @@ window.schoolosCommand = cmd => {
   if (verb === 'search' && typeof openLauncher === 'function') return openLauncher();
 };
 window.onRender = () => { renderWidgets(); renderGradeTools(); renderStudy(); if (calMode === 'week') renderWeek(); };
+
+/* ---------- SchoolOS on a server: phone notifications, links from them, remote MySchool sign-in ---------- */
+let CLOUD = false, PUSH = { on: false, devices: 0 };
+const b64key = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function initCloud() {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.register('/sw.js').catch(() => null);
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.link) runLink(e.data.link); });
+  const k = await api('/api/push/key').catch(() => null);
+  PUSH.devices = k?.devices || 0;
+  const sub = await reg?.pushManager?.getSubscription().catch(() => null);
+  PUSH.on = !!sub && Notification.permission === 'granted';
+  if (sub && PUSH.on) api('/api/push/subscribe', { sub: sub.toJSON() }).catch(() => {});   // keeps the server's list fresh
+  renderSetExtras();
+}
+async function turnOnPush() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!('PushManager' in window) || !('Notification' in window)) return toast(/iPhone|iPad/.test(navigator.userAgent) && !standalone ? 'On iPhone: Share › Add to Home Screen, open SchoolOS from there, then turn this on' : 'This browser cannot show notifications from SchoolOS');
+  if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for SchoolOS in your settings.');
+  try {
+    const reg = await navigator.serviceWorker.ready, k = await api('/api/push/key');
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(k.key) });
+    const r = await api('/api/push/subscribe', { sub: sub.toJSON() }); if (r.error) return toast(r.error);
+    PUSH = { on: true, devices: r.devices }; renderSetExtras(); toast('Notifications are on for this device ✓');
+    api('/api/notify/test', {});
+  } catch (e) { toast('Could not turn on notifications: ' + e.message); }
+}
+// the MySchool sign-in runs in a browser on the server; this shows its screen and sends taps and typing back
+function openRemoteSignin() {
+  if ($('#rsi')) return;
+  const el = document.createElement('div'); el.id = 'rsi';
+  el.innerHTML = `<div class="rsi-card"><div class="rsi-head"><b>Sign in to MySchool</b><button class="btn small ghost" id="rsiCancel">Cancel</button></div>
+    <p class="note">This is a browser on your SchoolOS server. Tap the fields and type like normal, and tick "Keep me signed in".</p>
+    <div class="rsi-screen"><img id="rsiImg" alt=""><div class="rsi-wait" id="rsiWait">Starting the sign-in page…</div><input id="rsiKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type here"></div>
+    <div class="rsi-keys"><button class="btn small ghost" data-k="Tab">Tab</button><button class="btn small ghost" data-k="Backspace">⌫</button><button class="btn small ghost" data-k="Enter">Enter</button><button class="btn small ghost" data-scroll="-300">▲</button><button class="btn small ghost" data-scroll="300">▼</button></div></div>`;
+  document.body.appendChild(el);
+  const img = $('#rsiImg'), keys = $('#rsiKeys'); let view = { w: 412, h: 780 }, closed = false;
+  const send = ev => fetch('/api/signin/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev) }).catch(() => {});
+  const pos = e => { const r = img.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * view.w, y: (e.clientY - r.top) / r.height * view.h }; };
+  const es = new EventSource('/api/signin/view');
+  const close = msg => { if (closed) return; closed = true; es.close(); el.remove(); if (msg) toast(msg); };
+  es.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'frame') {
+      view = { w: m.w, h: m.h }; $('#rsiWait').style.display = 'none';
+      img.src = 'data:image/jpeg;base64,' + m.data;
+    }
+    if (m.type === 'end') { close(); refreshStatus().then(s => toast(s.lastError ? 'Sign-in did not finish: ' + s.lastError : 'Signed in ✓ Syncing…')); watchSync(); }
+  };
+  img.onclick = e => { send({ t: 'tap', ...pos(e) }); keys.focus({ preventScroll: true }); };
+  img.addEventListener('wheel', e => { e.preventDefault(); send({ t: 'scroll', ...pos(e), dy: e.deltaY }); }, { passive: false });
+  let ty = null; img.addEventListener('touchstart', e => { ty = e.touches[0].clientY; }, { passive: true });
+  img.addEventListener('touchend', e => { const dy = ty - e.changedTouches[0].clientY; if (Math.abs(dy) > 30) { e.preventDefault(); send({ t: 'scroll', ...pos(e.changedTouches[0]), dy: dy * 2 }); } ty = null; });
+  keys.addEventListener('input', () => { if (keys.value) { send({ t: 'text', text: keys.value }); keys.value = ''; } });
+  keys.addEventListener('keydown', e => { if (['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) && !keys.value) { e.preventDefault(); send({ t: 'key', key: e.key }); } });
+  el.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { send({ t: 'key', key: b.dataset.k }); keys.focus({ preventScroll: true }); });
+  el.querySelectorAll('[data-scroll]').forEach(b => b.onclick = () => send({ t: 'scroll', x: view.w / 2, y: view.h / 2, dy: +b.dataset.scroll }));
+  $('#rsiCancel').onclick = () => { api('/api/signin/cancel', {}); close('Sign-in cancelled'); };
+}
+window.openRemoteSignin = openRemoteSignin;
+
+(async () => {
+  const st = await api('/api/status').catch(() => ({}));
+  CLOUD = !!st?.cloud;
+  if (CLOUD) {
+    initCloud();
+    const link = new URLSearchParams(location.search).get('link');   // opened from a phone notification
+    if (link) { history.replaceState(null, '', '/'); setTimeout(() => runLink(link), 1500); }
+    if (st.syncing && /sign in/i.test(st.syncMsg || '')) openRemoteSignin();   // a sign-in is waiting for you
+  }
+})();
 
 (async () => {
   STORE = (await api('/api/store').catch(() => ({}))) || {};

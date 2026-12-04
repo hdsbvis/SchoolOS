@@ -1,18 +1,25 @@
-// SchoolOS local server — http://127.0.0.1:4723 (only reachable from this computer)
+// SchoolOS server.
+// On a computer: http://127.0.0.1:4723, only reachable from that computer.
+// On a server (SCHOOLOS_CLOUD=1): listens on $PORT for everyone, behind the SchoolOS password (cloud.cjs),
+//   keeps its data in $SCHOOLOS_DATA and syncs by itself during the day. See docs/CLOUD.md.
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const { spawn, execFile } = require('child_process');
+const { pathToFileURL } = require('url');
 const { syncWith, syncReports, sessionFromCookies, courseLanguage } = require('./sync.cjs');
-const { getSchoolCookies } = require('./edge-auth.cjs');
+const { getSchoolCookies, VIEW } = require('./edge-auth.cjs');
 
-const PORT = +process.env.SCHOOLOS_PORT || 4723;
+const CLOUD = !!process.env.SCHOOLOS_CLOUD;
+const PORT = +(CLOUD && process.env.PORT) || +process.env.SCHOOLOS_PORT || 4723;
 const ROOT = __dirname;
-const DATA = path.join(ROOT, 'data.json');
-const STATE = path.join(ROOT, 'state.json');
-const SECRET = path.join(ROOT, 'login.secret');
-const LOG = path.join(ROOT, 'sync.log');
-const GUIDES = path.join(os.homedir(), 'Documents', 'SchoolOS Study Guides');
-const EDGE = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(f => fs.existsSync(f));
+const DIR = path.resolve(process.env.SCHOOLOS_DATA || ROOT);   // where everything personal is kept
+fs.mkdirSync(DIR, { recursive: true });
+const DATA = path.join(DIR, 'data.json');
+const STATE = path.join(DIR, 'state.json');
+const LOG = path.join(DIR, 'sync.log');
+const GUIDES = CLOUD ? path.join(DIR, 'guides') : path.join(os.homedir(), 'Documents', 'SchoolOS Study Guides');
+const EDGE = [process.env.SCHOOLOS_BROWSER, 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'].find(f => f && fs.existsSync(f));
 const CLAUDE = [path.join(os.homedir(), '.local', 'bin', 'claude.exe')].find(f => fs.existsSync(f)) || 'claude';
+const NO_SANDBOX = process.platform === 'win32' ? [] : ['--no-sandbox', '--disable-dev-shm-usage'];
 fs.mkdirSync(GUIDES, { recursive: true });
 
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -20,8 +27,9 @@ const writeJSON = (f, v) => { fs.writeFileSync(f + '.tmp', JSON.stringify(v, nul
 const log = m => { const line = `[${new Date().toISOString()}] ${m}\n`; fs.appendFileSync(LOG, line); process.stdout.write(line); };
 let state = readJSON(STATE, { done: {}, guides: [], lastSync: null, lastError: null });
 const saveState = () => writeJSON(STATE, state);
+const C = CLOUD ? require('./cloud.cjs')({ DIR, log, readJSON, writeJSON }) : null;
 
-/* ---------- credentials (Windows DPAPI, current user only) ---------- */
+/* ---------- secrets: Windows DPAPI (current user only) on a computer, AES with the SchoolOS password on a server ---------- */
 function ps(script, input) {
   return new Promise((res, rej) => {
     const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
@@ -31,25 +39,32 @@ function ps(script, input) {
     p.stdin.end(input || '');
   });
 }
-const saveCreds = async (email, password) => fs.writeFileSync(SECRET, await ps('$i=[Console]::In.ReadToEnd(); ConvertTo-SecureString $i -AsPlainText -Force | ConvertFrom-SecureString', JSON.stringify({ email, password })));
-const loadCreds = async () => fs.existsSync(SECRET) ? JSON.parse(await ps(`$s = Get-Content -Raw '${SECRET}' | ConvertTo-SecureString; [Net.NetworkCredential]::new('', $s).Password`)) : null;
+const seal = async (file, text) => fs.writeFileSync(file, C ? C.seal(text) : await ps('$i=[Console]::In.ReadToEnd(); ConvertTo-SecureString $i -AsPlainText -Force | ConvertFrom-SecureString', text));
+const unseal = async file => !fs.existsSync(file) ? null : C ? C.open(fs.readFileSync(file, 'utf8')) : ps(`$s = Get-Content -Raw '${file}' | ConvertTo-SecureString; [Net.NetworkCredential]::new('', $s).Password`);
 
 /* ---------- sync ---------- */
-const SYNC_PROFILE = path.join(ROOT, 'myschool-profile');
-const SESSION_FILE = path.join(ROOT, 'session.json');
-let syncing = null, syncMsg = '', connecting = false;
+const SYNC_PROFILE = path.join(DIR, 'myschool-profile');
+const SESSION_FILE = path.join(DIR, 'session.json');
+let syncing = null, syncMsg = '', lastTry = 0;
+// the remote sign-in screen on a server: frames go to whoever has the sign-in open, taps and typing come back
+const remote = { listeners: new Set(), last: null, input: null, cancelled: false,
+  frame(data, meta) { this.last = { data, ...meta }; this.emit({ type: 'frame', data, ...meta }); },
+  emit(ev) { const line = `data: ${JSON.stringify(ev)}\n\n`; for (const r of this.listeners) try { r.write(line); } catch { this.listeners.delete(r); } } };
 async function runSync(reason, interactive = false) {
   if (syncing) return syncing;
   syncing = (async () => { await null;
     try {
       if (!interactive && !state.connected) throw Object.assign(new Error('Connect MySchool in Settings to start syncing.'), { code: 'NEEDS_SIGNIN' });
-      log(`sync start (${reason})`);
+      log(`sync start (${reason})`); lastTry = Date.now();
       syncMsg = interactive ? 'Waiting for you to sign in…' : 'Signing in to MySchool…';
       let session = null;
       const saved = !interactive && readJSON(SESSION_FILE, null);
       if (saved) { try { session = await sessionFromCookies(saved); log('  reused saved MySchool session'); } catch { log('  saved session expired'); } }
       if (!session) {
-        const cookies = await getSchoolCookies({ edge: EDGE, profileDir: SYNC_PROFILE, interactive, onStatus: u => log('  page: ' + u) });
+        if (interactive && CLOUD) { remote.cancelled = false; remote.last = null; }
+        let cookies;
+        try { cookies = await getSchoolCookies({ edge: EDGE, profileDir: SYNC_PROFILE, interactive, remote: interactive && CLOUD ? remote : null, onStatus: u => log('  page: ' + u) }); }
+        finally { if (interactive && CLOUD) remote.emit({ type: 'end' }); }
         session = await sessionFromCookies(cookies);
         writeJSON(SESSION_FILE, cookies);
       }
@@ -75,7 +90,7 @@ async function runSync(reason, interactive = false) {
       try { await refreshRecords(session); } catch (e) { log('reports skipped: ' + e.message); }
     } catch (e) {
       if (e.code === 'NEEDS_SIGNIN' && state.connected) state.needsSignin = true;
-      if (e.debugHtml) { fs.writeFileSync(path.join(ROOT, 'debug-page.html'), e.debugHtml); log('  saved page for debugging: ' + e.debugUrl); }
+      if (e.debugHtml) { fs.writeFileSync(path.join(DIR, 'debug-page.html'), e.debugHtml); log('  saved page for debugging: ' + e.debugUrl); }
       state.lastError = e.message; saveState(); log('sync failed: ' + e.message + (e.lastUrl ? ' (stopped at ' + e.lastUrl + ')' : ''));
     } finally { syncing = null; syncMsg = ''; }
   })();
@@ -156,7 +171,7 @@ function startJob(a, data, mode, language, extra) {
 <div class="m">${a.type} · due ${new Date(a.due).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${c.teacher ? ' · ' + c.teacher : ''}</div></div>
 <div class="content">${cleanFragment(out)}</div><div class="foot">Generated by SchoolOS with Claude on ${new Date().toLocaleString('en-GB')}. Double-check against your class notes.</div></body></html>`;
       fs.writeFileSync(htmlFile, html);
-      await new Promise(r => execFile(EDGE, ['--headless=new', '--disable-gpu', '--no-pdf-header-footer', `--user-data-dir=${path.join(ROOT, 'pdf-profile')}`, `--print-to-pdf=${pdfFile}`, 'file:///' + htmlFile.replace(/\\/g, '/')], { windowsHide: true, timeout: 90000 }, () => r()));
+      await new Promise(r => execFile(EDGE, ['--headless=new', '--disable-gpu', ...NO_SANDBOX, '--no-pdf-header-footer', `--user-data-dir=${path.join(DIR, 'pdf-profile')}`, `--print-to-pdf=${pdfFile}`, pathToFileURL(htmlFile).href], { windowsHide: true, timeout: 90000 }, () => r()));
       const g = { id, assignmentId: a.id, title: a.title, subject: a.subject, mode, due: a.due, created: new Date().toISOString(), html: path.basename(htmlFile), pdf: fs.existsSync(pdfFile) ? path.basename(pdfFile) : null };
       state.guides = [g, ...state.guides.filter(x => x.html !== g.html)]; saveState();
       Object.assign(job, { status: 'done', guide: g });
@@ -167,9 +182,9 @@ function startJob(a, data, mode, language, extra) {
 }
 
 // Engine 1: Anthropic API key saved in Settings (streams, so progress is live)
-const API_KEY_FILE = path.join(ROOT, 'apikey.secret');
-const saveApiKey = async k => fs.writeFileSync(API_KEY_FILE, await ps('$i=[Console]::In.ReadToEnd(); ConvertTo-SecureString $i -AsPlainText -Force | ConvertFrom-SecureString', k));
-const loadApiKey = async () => fs.existsSync(API_KEY_FILE) ? ps(`$s = Get-Content -Raw '${API_KEY_FILE}' | ConvertTo-SecureString; [Net.NetworkCredential]::new('', $s).Password`) : null;
+const API_KEY_FILE = path.join(DIR, 'apikey.secret');
+const saveApiKey = k => seal(API_KEY_FILE, k);
+const loadApiKey = () => unseal(API_KEY_FILE);
 async function generateWithApi(apiKey, prompt, job) {
   const Anthropic = require('@anthropic-ai/sdk').default;
   const client = new Anthropic({ apiKey, baseURL: 'https://api.anthropic.com' }); // never send the key to a gateway set in the environment
@@ -260,8 +275,8 @@ async function generate(prompt, job) {
 const engineAvailable = () => fs.existsSync(API_KEY_FILE) || cli.state === 'ready';
 
 /* ---------- term reports + teacher feedback summary ---------- */
-const RECORDS = path.join(ROOT, 'records.json');
-const REPORTS_DIR = path.join(ROOT, 'reports');
+const RECORDS = path.join(DIR, 'records.json');
+const REPORTS_DIR = path.join(DIR, 'reports');
 let summaryJob = null;
 function summaryPrompt(rec, data) {
   const fmtGrades = (r, s) => r.kind === 'interim' ? `mark ${s.grades.mark ?? '–'}` : Object.entries(s.grades).map(([k, v]) => `${k} ${v}`).join(', ');
@@ -319,13 +334,14 @@ function maybeSummary() {
 }
 
 /* ---------- http ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 // ---------- desktop apps ----------
 // tools\appscan.exe lists the desktop shortcuts with their icons; only those exact files can be opened.
 const APPSCAN = path.join(ROOT, 'tools', 'appscan.exe');
 let apps = { at: 0, list: [] }, appsScan = null;
 function scanApps(force) {
+  if (CLOUD || process.platform !== 'win32') return Promise.resolve([]);   // no desktop on a server
   if (!force && Date.now() - apps.at < 30000) return Promise.resolve(apps.list);
   if (appsScan) return appsScan;
   appsScan = new Promise(resolve => {
@@ -356,15 +372,30 @@ function serveFile(res, file, dir) {
   send(res, 200, fs.readFileSync(f), MIME[path.extname(f).toLowerCase()] || 'application/octet-stream');
 }
 
-const X = require('./extras.cjs')({ ROOT, state, saveState, log, generate, jobs, readJSON, writeJSON, DATA, send, readBody, engineAvailable, courseLanguage });
+// on a computer only SchoolOS's own pages may change things; on a server, only pages from the same address
+const foreign = req => !!req.headers.origin && (C ? !C.sameOrigin(req) : !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin));
+const X = require('./extras.cjs')({ ROOT, DIR, CLOUD, foreign, push: C?.push, state, saveState, log, generate, jobs, readJSON, writeJSON, DATA, send, readBody, engineAvailable, courseLanguage });
 
 const server = http.createServer(async (req, res) => {
-  // only accept requests addressed to this machine (blocks DNS-rebinding)
-  if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'forbidden' });
-  const u = new URL(req.url, 'http://127.0.0.1'), p = decodeURIComponent(u.pathname);
+  // on a computer: only accept requests addressed to this machine (blocks DNS-rebinding)
+  if (!CLOUD && !/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'forbidden' });
+  const u = new URL(req.url, 'http://127.0.0.1'); let p;
+  try { p = decodeURIComponent(u.pathname); } catch { return send(res, 400, { error: 'bad address' }); }
   try {
-    if (req.method === 'POST' && req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin)) return send(res, 403, { error: 'forbidden' });
+    if (req.method === 'POST' && foreign(req)) return send(res, 403, { error: 'forbidden' });
+    if (C && await C.gate(req, res, p)) return;
+    if (C && p.startsWith('/api/push/') && await C.route(req, res, p, send, readBody)) return;
     if (p.startsWith('/api/') && await X.route(req, res, u, p)) return;
+    if (p === '/api/signin/view' && CLOUD) {   // the remote sign-in screen (server only)
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(`data: ${JSON.stringify({ type: 'hello', active: !!remote.input, view: VIEW })}\n\n`);
+      if (remote.last && remote.input) res.write(`data: ${JSON.stringify({ type: 'frame', ...remote.last })}\n\n`);
+      remote.listeners.add(res); const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 20e3);
+      req.on('close', () => { remote.listeners.delete(res); clearInterval(ping); });
+      return;
+    }
+    if (p === '/api/signin/input' && CLOUD && req.method === 'POST') { const b = await readBody(req); try { await remote.input?.(b); } catch {} return send(res, 200, { ok: !!remote.input }); }
+    if (p === '/api/signin/cancel' && CLOUD && req.method === 'POST') { remote.cancelled = true; return send(res, 200, { ok: true }); }
     if (p === '/api/profile' && req.method === 'POST') {
       // first-run setup: the name SchoolOS greets you with, and whether setup is finished
       const b = await readBody(req);
@@ -398,12 +429,12 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (p === '/api/data') return send(res, 200, { ...readJSON(DATA, { assignments: [], grades: [], courses: {}, diary: [] }), done: state.done });
-    if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: GUIDES, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, ...X.statusInfo(), profile: { name: state.profile?.name || '', school: state.profile?.school || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
+    if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: CLOUD ? 'On your SchoolOS server' : GUIDES, cloud: CLOUD, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, ...X.statusInfo(), profile: { name: state.profile?.name || '', school: state.profile?.school || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
     if (p === '/api/ai/check' && req.method === 'POST') { checkCli(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') { runSync('manual'); return send(res, 202, { ok: true }); }
     if (p === '/api/connect' && req.method === 'POST') {
       if (syncing) return send(res, 409, { error: 'A sync is already running.' });
-      runSync('connect', true); return send(res, 200, { ok: true });
+      runSync('connect', true); return send(res, 200, { ok: true, remote: CLOUD });
     }
     if (p === '/api/disconnect' && req.method === 'POST') {
       state.connected = false; state.needsSignin = false; saveState();
@@ -452,7 +483,7 @@ const server = http.createServer(async (req, res) => {
       if (g) { for (const f of [g.html, g.pdf].filter(Boolean)) try { fs.unlinkSync(path.join(GUIDES, f)); } catch {} state.guides = state.guides.filter(x => x !== g); saveState(); }
       return send(res, 200, { ok: true });
     }
-    if (p === '/api/open-folder' && req.method === 'POST') { spawn('explorer.exe', [GUIDES], { detached: true }); return send(res, 200, { ok: true }); }
+    if (p === '/api/open-folder' && req.method === 'POST' && !CLOUD) { spawn('explorer.exe', [GUIDES], { detached: true }); return send(res, 200, { ok: true }); }
     if (p.startsWith('/guides/')) return serveFile(res, p.slice(8), GUIDES);
     return serveFile(res, p === '/' ? 'index.html' : p.slice(1), path.join(ROOT, 'app'));
   } catch (e) { log('error ' + e.stack); send(res, 500, { error: e.message }); }
@@ -465,11 +496,14 @@ if (process.argv.includes('--sync-only')) {
     .catch(() => runSync('scheduled').then(() => process.exit(0)));
 } else {
   server.on('error', e => { if (e.code === 'EADDRINUSE') { console.log('already running'); process.exit(0); } throw e; });
-  server.listen(PORT, '127.0.0.1', () => {
-    log('SchoolOS server on http://127.0.0.1:' + PORT);
-    if (stale()) setTimeout(() => runSync('startup'), 1500);
-    setTimeout(() => { if (!fs.existsSync(API_KEY_FILE)) checkCli(); }, 20e3);
-    setInterval(() => { if (stale()) runSync('daily'); }, 30 * 60e3);
+  // a computer syncs once a day; a server every few hours between 06:00 and 22:00 (its TZ), never at night
+  const every = Math.max(1, +process.env.SCHOOLOS_SYNC_HOURS || 3);
+  const due = () => !CLOUD ? stale() : new Date().getHours() >= 6 && new Date().getHours() < 22 && state.connected && !state.needsSignin && Date.now() - lastTry > 45 * 60e3 && (!state.lastSync || Date.now() - new Date(state.lastSync) > every * 3600e3 - 5 * 60e3);
+  server.listen(PORT, CLOUD ? '0.0.0.0' : '127.0.0.1', () => {
+    log(CLOUD ? `SchoolOS server (cloud) on port ${PORT}, data in ${DIR}` : 'SchoolOS server on http://127.0.0.1:' + PORT);
+    if (due()) setTimeout(() => runSync('startup'), 1500);
+    if (!CLOUD) setTimeout(() => { if (!fs.existsSync(API_KEY_FILE)) checkCli(); }, 20e3);
+    setInterval(() => { if (due()) runSync(CLOUD ? 'scheduled' : 'daily'); }, (CLOUD ? 10 : 30) * 60e3);
     X.start();
   });
 }

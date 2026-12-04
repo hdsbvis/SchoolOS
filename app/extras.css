@@ -226,3 +226,25 @@ html.focusing .rail{opacity:0;pointer-events:none}
 .notice p{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.4}
 .notice .na{display:flex;gap:8px;margin-top:10px}
 @keyframes noticeIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+
+/* remote MySchool sign-in (SchoolOS on a server) */
+#rsi{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:rgba(0,0,0,.6);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+.rsi-card{width:min(440px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:22px;background:var(--panel-2,#1c1c1e);color:var(--text,#f5f5f7);border:1px solid var(--line,rgba(255,255,255,.1))}
+.rsi-head{display:flex;justify-content:space-between;align-items:center;font-size:17px}.rsi-card .note{margin:0;font-size:13px}
+.rsi-screen{position:relative;flex:1;min-height:0;display:flex;justify-content:center}
+#rsiImg{display:block;max-width:100%;max-height:calc(100vh - 230px);max-height:calc(100dvh - 230px);aspect-ratio:412/780;border-radius:12px;background:#fff;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.rsi-wait{position:absolute;inset:0;display:grid;place-items:center;color:#555;font-size:14px}
+#rsiKeys{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+.rsi-keys{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+
+/* phones (SchoolOS on a server, opened on a phone) */
+@media (max-width:700px){
+  header{padding:calc(12px + env(safe-area-inset-top)) 14px 0;gap:10px}
+  .tabs{order:3;flex:1 1 100%;max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tabs::-webkit-scrollbar{display:none}
+  main{padding:18px 14px calc(40px + env(safe-area-inset-bottom))}
+  .stats,.widgets{grid-template-columns:1fr 1fr;gap:10px}
+  .widgets>.w2,.widgets>.w3,.widgets>.w4{grid-column:1/-1}
+  header,main,.view>*,.stats>*,.widgets>*,.grid2>*{min-width:0}
+  #notices{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top))}
+}

@@ -23,3 +23,11 @@ webview/
 launcher/lib/
 store.json
 wallpaper.*
+
+# personal data a SchoolOS server keeps
+sessions.json
+vapid.json
+push.json
+secret.salt
+guides/
+debug-page.html

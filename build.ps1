@@ -16,9 +16,9 @@ if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $stage, "$stage\app", "$stage\tools", "$stage\runtime" | Out-Null
 
 Write-Host "Copying app files..."
-Copy-Item server.cjs, sync.cjs, extras.cjs, reports.cjs, pdftext.cjs, edge-auth.cjs, package.json, LICENSE, README.md $stage
+Copy-Item server.cjs, sync.cjs, extras.cjs, cloud.cjs, reports.cjs, pdftext.cjs, edge-auth.cjs, package.json, LICENSE, README.md $stage
 if (Test-Path package-lock.json) { Copy-Item package-lock.json $stage }
-Copy-Item app\index.html, app\extras.js, app\extras.css, app\mini.html "$stage\app\"
+Copy-Item app\index.html, app\extras.js, app\extras.css, app\mini.html, app\sw.js, app\manifest.webmanifest, app\*.png "$stage\app\"
 Copy-Item launcher\SchoolOS.ico "$stage\tools\"   # icon for Windows notifications
 
 Write-Host "Installing dependencies..."

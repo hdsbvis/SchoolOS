@@ -1,21 +1,33 @@
-// Gets a signed-in MySchool session through Microsoft SSO using a dedicated Edge profile.
+// Gets a signed-in MySchool session through Microsoft SSO using a dedicated browser profile (Edge on Windows,
+// Chromium on a server).
 // Interactive: opens a small window so the student signs in once ("Stay signed in").
+// Remote (cloud server): the browser runs headless and its screen is streamed to the student's phone or
+//   computer, which sends taps and typing back (see opts.remote).
 // Silent: reuses that profile headlessly; Microsoft's remembered sign-in completes the SSO.
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), http = require('http');
 
 const START = 'https://sms.eursc.eu/saml/discover';
 const SIGNED_IN = /^https:\/\/sms\.eursc\.eu\/content\//;
+const VIEW = { width: 412, height: 780 };   // the remote sign-in screen, phone-sized
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const getJSON = url => new Promise((res, rej) => http.get(url, r => { let b = ''; r.on('data', d => b += d); r.on('end', () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); }).on('error', rej));
 
 function cdp(wsUrl) {
   const ws = new WebSocket(wsUrl);
-  let n = 0; const pending = new Map();
-  ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
-  const ready = new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('Could not talk to Edge')); });
-  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('Edge closed')); pending.clear(); };
-  return { ready, close: () => { try { ws.close(); } catch {} }, send: (method, params = {}, ms = 10000, sessionId) => new Promise((res, rej) => { const id = ++n; pending.set(id, { res, rej }); setTimeout(() => { if (pending.delete(id)) rej(new Error('Edge did not answer ' + method)); }, ms); try { ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params })); } catch (e) { pending.delete(id); rej(e); } }) };
+  let n = 0; const pending = new Map(), handlers = new Map();
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+    else if (m.method && handlers.has(m.method)) for (const fn of handlers.get(m.method)) try { fn(m.params, m.sessionId); } catch {}
+  };
+  const ready = new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('Could not talk to the browser')); });
+  ws.onclose = () => { for (const { rej } of pending.values()) rej(new Error('The browser closed')); pending.clear(); };
+  return {
+    ready, close: () => { try { ws.close(); } catch {} },
+    on: (method, fn) => { if (!handlers.has(method)) handlers.set(method, []); handlers.get(method).push(fn); },
+    send: (method, params = {}, ms = 10000, sessionId) => new Promise((res, rej) => { const id = ++n; pending.set(id, { res, rej }); setTimeout(() => { if (pending.delete(id)) rej(new Error('The browser did not answer ' + method)); }, ms); try { ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params })); } catch (e) { pending.delete(id); rej(e); } }),
+  };
 }
 
 // ticks ADFS's "Keep me signed in" box so the daily sync can sign in without the student
@@ -29,31 +41,75 @@ async function tickKeepSignedIn(client, targetId) {
   } catch {}
 }
 
+// keys the remote sign-in screen can send besides plain text
+const KEYS = { Enter: 13, Backspace: 8, Tab: 9, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+
+// streams one page's screen to opts.remote and forwards its input; follows the student to a new tab if one opens
+function remoteScreen(client, remote) {
+  let target = null, sid = null;
+  client.on('Page.screencastFrame', (p, s) => {
+    if (s !== sid) return;
+    client.send('Page.screencastFrameAck', { sessionId: p.sessionId }, 3000, s).catch(() => {});
+    remote.frame(p.data, { w: p.metadata.deviceWidth, h: p.metadata.deviceHeight });
+  });
+  async function follow(pages) {
+    const pg = pages.find(p => p.targetId === target) || pages[pages.length - 1];
+    if (!pg || pg.targetId === target) return;
+    target = pg.targetId;
+    ({ sessionId: sid } = await client.send('Target.attachToTarget', { targetId: target, flatten: true }, 5000));
+    await client.send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 2, mobile: true }, 5000, sid).catch(() => {});
+    await client.send('Page.enable', {}, 5000, sid);
+    await client.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: VIEW.width * 2, maxHeight: VIEW.height * 2, everyNthFrame: 1 }, 5000, sid);
+  }
+  remote.input = async ev => {
+    if (!sid) return;
+    const s = (m, p) => client.send(m, p, 3000, sid);
+    const x = Math.max(0, Math.min(VIEW.width, +ev.x || 0)), y = Math.max(0, Math.min(VIEW.height, +ev.y || 0));
+    if (ev.t === 'tap') for (const type of ['mousePressed', 'mouseReleased']) await s('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    else if (ev.t === 'scroll') await s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: Math.max(-2000, Math.min(2000, +ev.dy || 0)) });
+    else if (ev.t === 'text' && typeof ev.text === 'string') await s('Input.insertText', { text: ev.text.slice(0, 300) });
+    else if (ev.t === 'key' && KEYS[ev.key]) {
+      const k = { key: ev.key, code: ev.key, windowsVirtualKeyCode: KEYS[ev.key] };
+      await s('Input.dispatchKeyEvent', ev.key === 'Enter' ? { type: 'keyDown', text: '\r', ...k } : { type: 'rawKeyDown', ...k });
+      await s('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
+    }
+  };
+  return { follow };
+}
+
 /**
+ * @param {object} o
+ * @param {string} o.edge  browser executable (Edge or Chromium)
+ * @param {{frame:Function, input?:Function, cancelled?:boolean}} [o.remote]  stream the sign-in instead of opening a window
  * @returns {Promise<Array<{name:string,value:string}>>} cookies for sms.eursc.eu
  * throws Error with .code = 'NEEDS_SIGNIN' when a silent attempt can't finish on its own
  */
-async function getSchoolCookies({ edge, profileDir, interactive = false, timeoutMs, onStatus = () => {} }) {
+async function getSchoolCookies({ edge, profileDir, interactive = false, remote = null, timeoutMs, onStatus = () => {}, startUrl = START }) {
+  if (!edge) throw new Error('No browser found for signing in (Edge or Chromium).');
   fs.mkdirSync(profileDir, { recursive: true });
   const port = 9400 + Math.floor(Math.random() * 400);
   const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--disable-features=msEdgeSidebarV2'];
-  if (interactive) args.push(`--app=${START}`, '--window-size=520,760');
-  else args.push('--headless=new', '--disable-gpu', START);
-  const proc = spawn(edge, args, { windowsHide: !interactive, detached: false });
+  if (process.platform !== 'win32') args.push('--no-sandbox', '--disable-dev-shm-usage');   // inside a container
+  if (interactive && !remote) args.push(`--app=${startUrl}`, '--window-size=520,760');
+  else args.push('--headless=new', '--disable-gpu', `--window-size=${VIEW.width},${VIEW.height}`, startUrl);
+  const proc = spawn(edge, args, { windowsHide: !interactive || !!remote, detached: false, stdio: 'ignore' });
   let client;
   let cleaned = false;
-  const cleanup = async () => { if (cleaned) return; cleaned = true; try { await client?.send('Browser.close', {}, 2000); } catch {} client?.close(); setTimeout(() => { try { proc.kill(); } catch {} }, 1500); };
+  const cleanup = async () => { if (cleaned) return; cleaned = true; if (remote) remote.input = null; try { await client?.send('Browser.close', {}, 2000); } catch {} client?.close(); setTimeout(() => { try { proc.kill(); } catch {} }, 1500); };
   try {
     let ver;
     for (let i = 0; i < 40 && !ver; i++) { await sleep(250); ver = await getJSON(`http://127.0.0.1:${port}/json/version`).catch(() => null); }
-    if (!ver) throw new Error('Edge did not start.');
+    if (!ver) throw new Error('The browser did not start.');
     client = cdp(ver.webSocketDebuggerUrl); await client.ready;
-    const deadline = Date.now() + (timeoutMs || (interactive ? 5 * 60e3 : 45e3));
+    const screen = remote && remoteScreen(client, remote);
+    const deadline = Date.now() + (timeoutMs || (remote ? 10 * 60e3 : interactive ? 5 * 60e3 : 45e3));
     let last = '';
     while (Date.now() < deadline) {
+      if (remote?.cancelled) throw new Error('Sign-in was cancelled.');
       const { targetInfos } = await client.send('Target.getTargets');
       const pages = targetInfos.filter(t => t.type === 'page');
       if (interactive && !pages.length) throw new Error('The sign-in window was closed.');
+      if (screen) await screen.follow(pages).catch(() => {});
       const url = pages.map(p => p.url).find(u => SIGNED_IN.test(u)) || pages[0]?.url || '';
       if (url !== last) { last = url; onStatus(url.replace(/[?#].*$/, '')); }
       if (interactive) for (const pg of pages.filter(p => /^https:\/\/sts\.eursc\.eu\//.test(p.url))) await tickKeepSignedIn(client, pg.targetId);
@@ -65,10 +121,10 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, timeout
       }
       await sleep(700);
     }
-    const e = new Error(interactive ? 'Sign-in timed out.' : 'MySchool needs you to sign in with Microsoft again. Click "Connect MySchool" in Settings.');
+    const e = new Error(interactive ? 'Sign-in timed out.' : 'MySchool needs you to sign in with Microsoft again. Press "Connect MySchool" in Settings.');
     e.code = 'NEEDS_SIGNIN'; e.lastUrl = last.replace(/[?#].*$/, '');
     throw e;
   } finally { await cleanup(); }
 }
 
-module.exports = { getSchoolCookies };
+module.exports = { getSchoolCookies, VIEW };

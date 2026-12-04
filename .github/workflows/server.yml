@@ -1,0 +1,28 @@
+# Builds the SchoolOS server image and checks that it starts, asks for the password and has a browser.
+name: Server image
+on:
+  push:
+    paths: ['Dockerfile', '.dockerignore', '*.cjs', 'app/**', 'package*.json', '.github/workflows/server.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t schoolos .
+      - name: Start and check
+        run: |
+          docker run -d --name s -p 8080:8080 -e SCHOOLOS_PASSWORD=ci-test-password schoolos
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/login && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = 302
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/data)" = 401
+          curl -s -c jar -o /dev/null -d password=ci-test-password http://127.0.0.1:8080/login
+          curl -sf -b jar http://127.0.0.1:8080/api/status | grep -q '"cloud":true'
+          curl -sf -b jar http://127.0.0.1:8080/api/push/key | grep -q '"key"'
+          docker exec s chromium --headless=new --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>ok</p>' | grep -q '<p>ok</p>'
+          docker logs s

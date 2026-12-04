@@ -20,6 +20,10 @@ SchoolOS signs in to MySchool (sms.eursc.eu) with your normal school account. It
    - **Your look**: a theme and an accent colour.
    - **AI (optional)**: uses the Claude app on your PC, or an Anthropic API key.
 
+### Without a computer: SchoolOS on a server
+
+You can also run SchoolOS on a small always-on server. It syncs by itself during the day, sends notifications to your phone, and opens on any phone or computer like an app. **[How to set it up](docs/CLOUD.md)** (Fly.io or any Docker host, a few dollars a month).
+
 ## What it does
 
 | | |
