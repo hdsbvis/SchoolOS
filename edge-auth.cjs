@@ -103,7 +103,7 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
     if (!ver) throw new Error('The browser did not start.');
     client = cdp(ver.webSocketDebuggerUrl); await client.ready;
     const screen = remote && remoteScreen(client, remote);
-    const deadline = Date.now() + (timeoutMs || (remote ? 10 * 60e3 : interactive ? 5 * 60e3 : 45e3));
+    const deadline = Date.now() + (timeoutMs || (remote ? 10 * 60e3 : interactive ? 5 * 60e3 : 120e3));
     let last = '';
     while (Date.now() < deadline) {
       if (remote?.cancelled) throw new Error('Sign-in was cancelled.');

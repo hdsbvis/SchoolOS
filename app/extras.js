@@ -727,7 +727,7 @@ function openRemoteSignin() {
   const el = document.createElement('div'); el.id = 'rsi';
   el.innerHTML = `<div class="rsi-card"><div class="rsi-head"><b>Sign in to MySchool</b><button class="btn small ghost" id="rsiCancel">Cancel</button></div>
     <p class="note">This is a browser on your SchoolOS server. Tap the fields and type like normal, and tick "Keep me signed in".</p>
-    <div class="rsi-screen"><img id="rsiImg" alt=""><div class="rsi-wait" id="rsiWait">Starting the sign-in page…</div><input id="rsiKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type here"></div>
+    <div class="rsi-screen"><img id="rsiImg" alt=""><div class="rsi-wait" id="rsiWait">Starting the sign-in page…<br>This can take up to a minute.</div><input id="rsiKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type here"></div>
     <div class="rsi-keys"><button class="btn small ghost" data-k="Tab">Tab</button><button class="btn small ghost" data-k="Backspace">⌫</button><button class="btn small ghost" data-k="Enter">Enter</button><button class="btn small ghost" data-scroll="-300">▲</button><button class="btn small ghost" data-scroll="300">▼</button></div></div>`;
   document.body.appendChild(el);
   const img = $('#rsiImg'), keys = $('#rsiKeys'); let view = { w: 412, h: 780 }, closed = false;
