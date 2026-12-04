@@ -58,7 +58,8 @@ window.calExtras = key => planAll().filter(s => s.date === key).map(s => `<div c
 /* ---------- widgets ---------- */
 const WIDGETS = {
   today: { n: 'Timetable', w2: true }, next: { n: 'Next lesson' }, countdown: { n: 'Next test' }, plan: { n: 'Study plan' },
-  weather: { n: 'Weather' }, todo: { n: 'To-do' }, focus: { n: 'Focus' }, music: { n: 'Music' }
+  weather: { n: 'Weather' }, todo: { n: 'To-do' }, focus: { n: 'Focus' }, music: { n: 'Music' },
+  streak: { n: 'Study streak' }, goals: { n: 'Goals' }
 };
 let wEditing = false;
 const wList = () => (STORE.widgets || ['today', 'countdown', 'plan']).filter(k => WIDGETS[k]);
@@ -112,8 +113,42 @@ const W = {
     const m = (STORE.focus || {})[dkey(today)] || 0, wk = Object.entries(STORE.focus || {}).filter(([k]) => k > dkey(addDays(today, -7))).reduce((s, [, v]) => s + v, 0);
     return `<div class="grow"><div class="big">${m} min</div><div class="sm">focused today · ${wk} min this week</div></div><div class="wfoot"><button class="btn small primary" onclick="openFocus()">Start focus</button></div>`;
   },
-  music() { return `<div class="sm">Controls whatever is playing on this PC.</div><div class="media"><button data-media="prev" title="Previous">⏮</button><button class="main" data-media="play" title="Play / pause">⏯</button><button data-media="next" title="Next">⏭</button></div>`; }
+  music() { return `<div class="sm">Controls whatever is playing on this PC.</div><div class="media"><button data-media="prev" title="Previous">⏮</button><button class="main" data-media="play" title="Play / pause">⏯</button><button data-media="next" title="Next">⏭</button></div>`; },
+  streak() {
+    const s = studyStats(), max = Math.max(25, ...s.week.map(d => d.min));
+    return `<div class="grow"><div class="big">${s.streak ? '🔥 ' + s.streak + (s.streak === 1 ? ' day' : ' days') : 'No streak yet'}</div>
+      <div class="sm">${s.streak ? (s.todayDone ? 'Today counts ✓' : 'Study today to keep it going') : `${STUDY_MIN.focus} min of focus or ${STUDY_MIN.cards} flashcards starts one`}${s.best > s.streak ? ` · best ${s.best}` : ''}</div>
+      <div class="sbars">${s.week.map(d => `<div title="${esc(d.label)}: ${d.min} min focus, ${d.cards} cards"><i style="height:${Math.max(3, d.min / max * 100)}%" class="${d.ok ? 'ok' : ''}"></i><span>${d.short}</span></div>`).join('')}</div></div>
+      <div class="wfoot sm">${s.weekMin} min focus · ${s.weekCards} cards this week</div>`;
+  },
+  goals() {
+    const G = goalRows();
+    if (!G.length) return `<div class="grow sm">Set a target average for a subject and see what you need on the next test.</div><div class="wfoot"><button class="btn small" onclick="show('grades')">Set goals</button></div>`;
+    return `<div class="grow goal-mini">${G.slice(0, 4).map(g => `<div data-open="s:${esc(g.s)}"><span>${esc(g.s)}</span><b class="${g.ok ? 'ok' : ''}">${g.ok ? '✓ ' + g.cur.toFixed(1) : g.r.need > MAX ? 'out of reach' : 'need ' + g.r.need.toFixed(1)}</b></div>`).join('')}</div><div class="wfoot sm">${G.filter(g => g.ok).length} of ${G.length} goals reached</div>`;
+  }
 };
+
+/* ---------- study streak: a day counts with 10+ minutes of focus or 10+ flashcards ---------- */
+const STUDY_MIN = { focus: 10, cards: 10 };
+function studyStats() {
+  const F = STORE.focus || {}, C = STORE.cards || {};
+  const ok = k => (F[k] || 0) >= STUDY_MIN.focus || (C[k] || 0) >= STUDY_MIN.cards;
+  const t = dkey(today), todayDone = ok(t);
+  let streak = 0; for (let i = todayDone ? 0 : 1; i < 400 && ok(dkey(addDays(today, -i))); i++) streak++;
+  const days = [...new Set([...Object.keys(F), ...Object.keys(C)])].filter(ok).sort();
+  let best = 0, run = 0, prev = null;
+  for (const k of days) { run = prev && dkey(addDays(new Date(prev + 'T12:00'), 1)) === k ? run + 1 : 1; best = Math.max(best, run); prev = k; }
+  const week = [6, 5, 4, 3, 2, 1, 0].map(i => { const d = addDays(today, -i), k = dkey(d); return { k, min: F[k] || 0, cards: C[k] || 0, ok: ok(k), short: d.toLocaleDateString('en-GB', { weekday: 'narrow' }), label: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }) }; });
+  return { streak, best: Math.max(best, streak), todayDone, week, weekMin: week.reduce((s, d) => s + d.min, 0), weekCards: week.reduce((s, d) => s + d.cards, 0) };
+}
+
+/* ---------- goals: a target average per subject ---------- */
+function goalRows() {
+  const by = bySubject(), G = STORE.goals || {};
+  return Object.keys(G).filter(s => by[s]?.length).sort().map(s => { const L = by[s], cur = avgOf(L), goal = G[s], r = needFor(L, goal, typicalWeight(L)); return { s, goal, cur, r, ok: cur >= goal }; });
+}
+function setGoal(s, v) { STORE.goals = { ...(STORE.goals || {}) }; if (v) STORE.goals[s] = Math.min(MAX, Math.max(1, +v)); else delete STORE.goals[s]; saveStore('goals'); renderGradeTools(); renderWidgets(); }
+window.setGoal = setGoal;
 function renderWidgets() {
   const el = $('#widgets'); if (!el) return;
   const list = wList();
@@ -215,8 +250,25 @@ function renderGradeTools() {
     <div class="row"><div><label>A mark (class work)</label><input class="input" data-bac="A" type="number" min="0" max="10" step="0.1" value="${A}"></div><div><label>B mark (tests)</label><input class="input" data-bac="B" type="number" min="0" max="10" step="0.1" value="${B}"></div><div><label>Written exams</label><input class="input" data-bac="W" type="number" min="0" max="10" step="0.1" value="${Wr}"></div><div><label>Oral exams</label><input class="input" data-bac="O" type="number" min="0" max="10" step="0.1" value="${O}"></div></div>
     <div class="answer"><b class="n">${(fin * 10).toFixed(2)} %</b>${fin >= 5 ? 'A pass' : 'Below the 50% pass mark'} · ${fin.toFixed(2)} / 10
       <div class="bac-bars"><i style="width:${5 * (.4 * A) }%;background:#7cc4ff"></i><i style="width:${5 * (.6 * B)}%;background:#5e8bff"></i><i style="width:${3.5 * Wr}%;background:#a78bfa"></i><i style="width:${1.5 * O}%;background:#f472b6"></i></div>
-      <div class="bac-legend"><span><i style="background:#7cc4ff"></i>A 20%</span><span><i style="background:#5e8bff"></i>B 30%</span><span><i style="background:#a78bfa"></i>Written 35%</span><span><i style="background:#f472b6"></i>Oral 15%</span>${Object.keys(b).length ? '<span class="link" data-bac-reset="1" style="cursor:pointer;margin-left:auto">Use my marks</span>' : ''}</div></div></div>`;
+      <div class="bac-legend"><span><i style="background:#7cc4ff"></i>A 20%</span><span><i style="background:#5e8bff"></i>B 30%</span><span><i style="background:#a78bfa"></i>Written 35%</span><span><i style="background:#f472b6"></i>Oral 15%</span>${Object.keys(b).length ? '<span class="link" data-bac-reset="1" style="cursor:pointer;margin-left:auto">Use my marks</span>' : ''}</div></div></div>`
+    + goalsCard(subs);
 }
+function goalsCard(subs) {
+  const G = goalRows(), free = subs.filter(s => !(STORE.goals || {})[s]);
+  return `<div class="card tool goals"><h3>🏁 Goals</h3><div class="sm meta" style="margin:0">A target average per subject. SchoolOS tells you what you need on the next test to get there.</div>
+    ${G.length ? `<div class="goal-list">${G.map(g => `<div class="goal ${g.ok ? 'ok' : ''}">
+      <span class="gs" data-open="s:${esc(g.s)}">${esc(g.s)}</span>
+      <div class="gbar"><i style="width:${Math.min(100, g.cur / MAX * 100)}%"></i><b style="left:${g.goal / MAX * 100}%" title="Goal ${g.goal}"></b></div>
+      <span class="gv">${g.cur.toFixed(2)} → ${g.goal}</span>
+      <span class="gn">${g.ok ? 'Reached ✓' : g.r.need > MAX ? 'Needs 2+ tests' : 'Need ' + g.r.need.toFixed(1)}</span>
+      <button class="x" data-goal-del="${esc(g.s)}" title="Remove goal">✕</button></div>`).join('')}</div>` : ''}
+    ${free.length ? `<div class="row" style="align-items:flex-end"><div><label>Subject</label><select class="input" id="gSub">${free.map(s => `<option>${esc(s)}</option>`).join('')}</select></div><div style="flex:.45"><label>Target</label><input class="input" id="gVal" type="number" min="1" max="10" step="0.5" value="8"></div><div style="flex:0 0 auto"><button class="btn small primary" id="gAdd">Add goal</button></div></div>` : ''}</div>`;
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-goal-del]'); if (d) return setGoal(d.dataset.goalDel, null);
+  if (e.target.id === 'gAdd') { setGoal($('#gSub').value, +$('#gVal').value); toast('Goal set ✓'); }
+  if (e.target.id === 'shGoal') { const s = e.target.closest('[data-subj]').dataset.subj; setGoal(s, +$('#shTarget').value); toast(`Goal for ${s}: ${$('#shTarget').value}`); openSheet('s', s); }
+});
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'cTarget' || t.id === 'cW') { STORE.calc = { ...(STORE.calc || {}), [t.id === 'cW' ? 'w' : 'target']: +t.value }; const L = bySubject()[$('#cSub').value] || []; t.closest('.tool').querySelector('.answer').innerHTML = needText(needFor(L, +$('#cTarget').value, +$('#cW').value || 1), +$('#cTarget').value); clearTimeout(t._s); t._s = setTimeout(() => saveStore('calc'), 600); }
@@ -227,8 +279,8 @@ document.addEventListener('change', e => { if (e.target.id === 'cSub') { STORE.c
 document.addEventListener('click', e => { if (e.target.closest('[data-bac-reset]')) { STORE.bac = {}; saveStore('bac'); renderGradeTools(); } });
 window.afterSubjectSheet = (s, body) => {
   const L = bySubject()[s] || []; if (!L.length) return;
-  const cur = avgOf(L), t = Math.min(MAX, Math.ceil((cur + .3) * 2) / 2), w = typicalWeight(L);
-  body.insertAdjacentHTML('beforeend', `<div class="blk tool" data-subj="${esc(s)}"><div class="blk-t">What do I need?</div><div class="calc-inline">To reach <input class="input" id="shTarget" type="number" min="1" max="10" step="0.5" value="${t}"> with a test of weight <input class="input" id="shW" type="number" min="1" step="1" value="${w}"></div><div class="answer" id="shNeed">${needText(needFor(L, t, w), t)}</div></div>`);
+  const cur = avgOf(L), goal = (STORE.goals || {})[s], t = goal || Math.min(MAX, Math.ceil((cur + .3) * 2) / 2), w = typicalWeight(L);
+  body.insertAdjacentHTML('beforeend', `<div class="blk tool" data-subj="${esc(s)}"><div class="blk-t" style="display:flex;justify-content:space-between"><span>What do I need?</span>${goal ? `<span class="sm">Your goal: <b>${goal}</b></span>` : ''}</div><div class="calc-inline">To reach <input class="input" id="shTarget" type="number" min="1" max="10" step="0.5" value="${t}"> with a test of weight <input class="input" id="shW" type="number" min="1" step="1" value="${w}"> <button class="btn small ghost" id="shGoal">${goal ? 'Update goal' : 'Make this my goal'}</button></div><div class="answer" id="shNeed">${needText(needFor(L, t, w), t)}</div></div>`);
 };
 
 /* ---------- assignment sheet: revision plan + study buttons ---------- */
@@ -299,6 +351,7 @@ document.addEventListener('click', async e => {
     const box = ok ? Math.min(5, (st[i]?.box || 0) + 1) : 0;
     st[i] = { box, due: dkey(addDays(today, ok ? BOX_DAYS[box] : 1)) };
     deckRun.res[deckRun.pos] = ok; deckRun.pos++; saveStore('srs');
+    STORE.cards = STORE.cards || {}; const ck = dkey(new Date()); STORE.cards[ck] = (STORE.cards[ck] || 0) + 1; saveStore('cards');
     openSheet('deck', deckRun.id); renderStudy(); return;
   }
   const again = e.target.closest('[data-deckagain]'); if (again) { const d = STUDY.decks.find(x => x.id === again.dataset.deckagain); deckRun = { id: d.id, queue: d.cards.map(c => c.i).slice(0, 30), pos: 0, res: [] }; return openSheet('deck', d.id); }

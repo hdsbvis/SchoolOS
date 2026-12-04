@@ -192,3 +192,26 @@ html.focusing .rail{opacity:0;pointer-events:none}
 .tt .les.moved em{font-style:normal;color:var(--text,#fff);font-weight:600;border-bottom:1px dashed currentColor}
 .tt .les.cancelled{opacity:.55;cursor:default}
 .tt .les.cancelled b{text-decoration:line-through}
+/* 1.4: study streak + goals */
+.sbars{display:flex;gap:6px;align-items:flex-end;height:58px;margin-top:12px}
+.sbars>div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}
+.sbars i{display:block;width:100%;max-width:22px;border-radius:5px 5px 2px 2px;background:rgba(255,255,255,.18)}
+.sbars i.ok{background:var(--accent)}
+.sbars span{font-size:10.5px;color:var(--muted)}
+.goal-mini{display:flex;flex-direction:column;gap:7px}
+.goal-mini>div{display:flex;justify-content:space-between;gap:10px;font-size:13px;cursor:pointer}
+.goal-mini span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal-mini b{font-weight:600;color:var(--muted);white-space:nowrap}
+.goal-mini b.ok{color:var(--text,#fff)}
+#gradeTools .tool.goals{grid-column:1/-1}
+.goal-list{display:flex;flex-direction:column;gap:2px;margin:14px 0 6px}
+.goal{display:grid;grid-template-columns:minmax(120px,1.1fr) 2fr auto auto 26px;gap:14px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.goal .gs{font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal .gbar{position:relative;height:6px;border-radius:6px;background:rgba(255,255,255,.08)}
+.goal .gbar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:rgba(255,255,255,.45)}
+.goal.ok .gbar i{background:var(--accent)}
+.goal .gbar b{position:absolute;top:-4px;width:2px;height:14px;background:var(--text,#fff);border-radius:2px;transform:translateX(-1px)}
+.goal .gv{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+.goal .gn{font-size:13px;font-weight:600;min-width:96px;text-align:right}
+.goal .x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px}
+.goal .x:hover{color:var(--text,#fff)}
