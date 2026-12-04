@@ -98,7 +98,8 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
   const cleanup = async () => { if (cleaned) return; cleaned = true; if (remote) remote.input = null; try { await client?.send('Browser.close', {}, 2000); } catch {} client?.close(); setTimeout(() => { try { proc.kill(); } catch {} }, 1500); };
   try {
     let ver;
-    for (let i = 0; i < 40 && !ver; i++) { await sleep(250); ver = await getJSON(`http://127.0.0.1:${port}/json/version`).catch(() => null); }
+    // up to 60 s: on a small server the browser takes about 10 s to start
+    for (let i = 0; i < 240 && !ver; i++) { await sleep(250); ver = await getJSON(`http://127.0.0.1:${port}/json/version`).catch(() => null); }
     if (!ver) throw new Error('The browser did not start.');
     client = cdp(ver.webSocketDebuggerUrl); await client.ready;
     const screen = remote && remoteScreen(client, remote);

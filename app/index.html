@@ -44,7 +44,7 @@ header{display:flex;align-items:center;justify-content:space-between;padding:22p
 .brand:hover .logo{transform:rotate(90deg)}
 .logo::after{content:"";position:absolute;inset:7px;border-radius:4px;background:#000}
 .brand small{color:var(--muted);font-weight:400;font-size:13px;margin-left:4px}
-nav.tabs{position:relative;display:flex;gap:2px;padding:4px;border-radius:999px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(20px)}
+nav.tabs{position:relative;display:flex;gap:2px;padding:4px;border-radius:999px;background:var(--panel);border:1px solid var(--line);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
 nav.tabs button{position:relative;z-index:1;background:none;border:0;color:var(--muted);font-size:13.5px;font-weight:500;padding:8px 17px;border-radius:999px;cursor:pointer;transition:color .35s;display:flex;gap:6px;align-items:center}
 nav.tabs button:hover{color:var(--text)}
 nav.tabs button.active{color:#000}
@@ -71,7 +71,7 @@ h1{font-size:46px;font-weight:600;letter-spacing:-.035em;line-height:1.05;paddin
 .sec-title .link{cursor:pointer;text-transform:none;letter-spacing:0;font-size:13px;transition:color .2s}
 .sec-title .link:hover{color:#fff}
 
-.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:22px;backdrop-filter:blur(24px);transition:transform .4s var(--ease),border-color .4s,background .4s;overflow:hidden}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:22px;-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);transition:transform .4s var(--ease),border-color .4s,background .4s;overflow:hidden}
 .card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(400px circle at var(--mx,50%) var(--my,-20%),rgba(255,255,255,.09),transparent 45%);opacity:0;transition:opacity .4s}
 .card:hover{border-color:var(--line-2)}
 .card:hover::before{opacity:1}
@@ -201,9 +201,9 @@ tbody tr.click:hover{background:rgba(255,255,255,.04);transform:none}
 .note{color:var(--dim);font-size:12.5px;margin-top:12px;line-height:1.5}
 
 /* sheet */
-.scrim{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .45s}
+.scrim{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .45s}
 .scrim.open{opacity:1;pointer-events:auto}
-.sheet{position:fixed;z-index:41;top:14px;right:14px;bottom:14px;width:min(560px,calc(100vw - 28px));border-radius:28px;background:rgba(18,18,20,.82);border:1px solid var(--line-2);backdrop-filter:blur(40px) saturate(1.4);box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 60px rgba(255,255,255,.06);transform:translateX(110%);transition:transform .6s var(--ease);display:flex;flex-direction:column;overflow:hidden}
+.sheet{position:fixed;z-index:41;top:14px;right:14px;bottom:14px;width:min(560px,calc(100vw - 28px));border-radius:28px;background:rgba(18,18,20,.82);border:1px solid var(--line-2);-webkit-backdrop-filter:blur(40px) saturate(1.4);backdrop-filter:blur(40px) saturate(1.4);box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 60px rgba(255,255,255,.06);transform:translateX(110%);transition:transform .6s var(--ease);display:flex;flex-direction:column;overflow:hidden}
 .sheet.open{transform:none}
 .sheet::before{content:"";position:absolute;top:-120px;right:-120px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%);pointer-events:none}
 .sheet-close{position:absolute;top:18px;right:18px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line-2);background:var(--panel-2);cursor:pointer;z-index:2;transition:all .3s;display:grid;place-items:center}
@@ -1290,7 +1290,7 @@ function renderSetup(){
     h=`<h2>Connect your school account</h2>
     <label class="fl">Your school</label><select class="input" id="suSchool">${(window.SCHOOLS||[]).map(x=>`<option ${(STATUS.profile?.school||D.school||'Luxembourg II')===x.n?'selected':''}>${esc(x.n)}</option>`).join('')}</select>
     <p>SchoolOS opens your school's sign-in page (<b>sts.eursc.eu</b>). Sign in like you normally do for MySchool and tick "Keep me signed in".</p>
-    <p class="small">SchoolOS never sees or stores your password. It only keeps the signed-in MySchool session on this computer, so it can sync once a day.</p>
+    <p class="small">SchoolOS never sees or stores your password. ${STATUS.cloud?'It only keeps the signed-in MySchool session on your SchoolOS server, so it can sync by itself during the day.':'It only keeps the signed-in MySchool session on this computer, so it can sync once a day.'}</p>
     <div class="su-status ${st[0]}"><span class="ico">${st[1]}</span><span>${esc(st[2])}</span></div>
     <div class="su-actions">${back}<span class="grow"></span>${SU.school==='ok'?'<button class="btn primary" data-su="next">Continue</button>':`<button class="su-link" data-su="next">Skip for now</button><button class="btn primary ai" data-su="connect" ${SU.school==='wait'?'disabled':''}>${SU.school==='err'?'Try again':'Sign in to MySchool'}</button>`}</div>`;
   }
@@ -1301,12 +1301,12 @@ function renderSetup(){
   if(s==='ai'){
     const cl=STATUS.cli||{}, ok=STATUS.hasApiKey||cl.state==='ready';
     h=`<h2>Study help with Claude</h2><p>SchoolOS can write learning PDFs and help with tasks using Claude. This is optional.</p>
-    <div class="su-status ${ok?'ok':''}"><span class="ico">${ok?'✓':'·'}</span><span>${ok?(STATUS.hasApiKey?'API key saved: ready to go':'The Claude app on this computer is signed in: ready to go'):'Not set up. Install the Claude app or Claude Code and sign in, or paste an Anthropic API key below.'}</span></div>
+    <div class="su-status ${ok?'ok':''}"><span class="ico">${ok?'✓':'·'}</span><span>${ok?(STATUS.hasApiKey?'API key saved: ready to go':'The Claude app on this computer is signed in: ready to go'):(STATUS.cloud?'Not set up. Paste an Anthropic API key below to use it on your server.':'Not set up. Install the Claude app or Claude Code and sign in, or paste an Anthropic API key below.')}</span></div>
     ${ok?'':`<div class="profile-row"><input class="input" id="suKey" type="password" autocomplete="off" placeholder="Anthropic API key (optional)"><button class="btn" data-su="key">Save key</button></div>`}
     <div class="su-actions">${back}<span class="grow"></span><button class="btn primary" data-su="next">${ok?'Continue':'Skip for now'}</button></div>`;
   }
   if(s==='done') h=`<div class="su-logo"></div><h2>You're all set${first?', '+esc(first):''}.</h2>
-    <p>Press <b>Ctrl+Space</b> to find anything, <b>1–7</b> to jump between tabs and <b>F11</b> to leave or enter fullscreen. SchoolOS starts with Windows and syncs by itself every day.</p>
+    ${STATUS.cloud?'<p>SchoolOS syncs by itself every few hours during the day. Turn on notifications in Settings to hear about new grades and homework on this device.</p>':'<p>Press <b>Ctrl+Space</b> to find anything, <b>1–7</b> to jump between tabs and <b>F11</b> to leave or enter fullscreen. SchoolOS starts with Windows and syncs by itself every day.</p>'}
     <div class="su-actions">${back}<span class="grow"></span><button class="btn primary" data-su="finish">Open SchoolOS</button></div>`;
   $('#suBody').innerHTML=`<div class="su-step">${h}</div>`;
   $('#suName')?.focus();
@@ -1337,8 +1337,8 @@ document.addEventListener('click',async e=>{
 /* ---------- customization ---------- */
 const THEMES=[
   {k:'midnight',n:'Midnight',bg:'radial-gradient(circle at 25% 20%,#3a3a3e,#000 70%)',bar:'rgba(255,255,255,.08)',bd:'rgba(255,255,255,.15)'},
-  {k:'glass',n:'Liquid Glass',bg:'radial-gradient(circle at 20% 25%,#4f9dff,transparent 55%),radial-gradient(circle at 85% 70%,#a45cff,transparent 55%),#05060c',bar:'linear-gradient(160deg,rgba(255,255,255,.4),rgba(255,255,255,.1))',bd:'rgba(255,255,255,.5)',fx:'backdrop-filter:blur(6px);box-shadow:inset 0 1px 0 rgba(255,255,255,.7)'},
-  {k:'milky',n:'Milky',bg:'radial-gradient(circle at 30% 25%,#8d8a99,#1b1b20 75%)',bar:'rgba(245,245,252,.42)',bd:'rgba(255,255,255,.55)',fx:'backdrop-filter:blur(8px)'},
+  {k:'glass',n:'Liquid Glass',bg:'radial-gradient(circle at 20% 25%,#4f9dff,transparent 55%),radial-gradient(circle at 85% 70%,#a45cff,transparent 55%),#05060c',bar:'linear-gradient(160deg,rgba(255,255,255,.4),rgba(255,255,255,.1))',bd:'rgba(255,255,255,.5)',fx:'-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);box-shadow:inset 0 1px 0 rgba(255,255,255,.7)'},
+  {k:'milky',n:'Milky',bg:'radial-gradient(circle at 30% 25%,#8d8a99,#1b1b20 75%)',bar:'rgba(245,245,252,.42)',bd:'rgba(255,255,255,.55)',fx:'-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)'},
   {k:'opaque',n:'Opaque',bg:'#0b0b0c',bar:'#1d1d21',bd:'#2c2c31'},
   {k:'outline',n:'Outline',bg:'#000',bar:'transparent',bd:'rgba(255,255,255,.55)'},
   {k:'aurora',n:'Aurora',bg:'radial-gradient(circle at 15% 30%,#1fd3a2,transparent 50%),radial-gradient(circle at 70% 20%,#6b5cff,transparent 55%),radial-gradient(circle at 80% 90%,#ff5ea4,transparent 50%),#020308',bar:'rgba(255,255,255,.12)',bd:'rgba(255,255,255,.2)'}
