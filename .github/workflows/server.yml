@@ -17,12 +17,12 @@ jobs:
         run: docker build -t schoolos .
       - name: Start and check
         run: |
-          docker run -d --name s -p 8080:8080 -e SCHOOLOS_PASSWORD=ci-test-password schoolos
+          docker run -d --name schoolos-test -p 8080:8080 -e SCHOOLOS_PASSWORD=ci-test-password schoolos
           for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/login && break; sleep 1; done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = 302
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/data)" = 401
           curl -s -c jar -o /dev/null -d password=ci-test-password http://127.0.0.1:8080/login
           curl -sf -b jar http://127.0.0.1:8080/api/status | grep -q '"cloud":true'
           curl -sf -b jar http://127.0.0.1:8080/api/push/key | grep -q '"key"'
-          docker exec s chromium --headless=new --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>ok</p>' | grep -q '<p>ok</p>'
-          docker logs s
+          docker exec schoolos-test chromium --headless=new --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>ok</p>' | grep -q '<p>ok</p>'
+          docker logs schoolos-test
