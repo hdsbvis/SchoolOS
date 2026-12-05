@@ -186,8 +186,8 @@ async function connectAbsences() {
       if (!wList().includes('absences')) setWidgets([...wList(), 'absences']);
     } else toast('Could not connect: ' + (ABSD?.lastError || 'sign-in did not finish'));
   };
-  if (r.remote) openRemoteSignin({ title: 'Sign in to Microsoft 365', note: 'This is a browser on your SchoolOS server. Sign in with your school Microsoft account and choose "Yes" when it asks to stay signed in.', onEnd: () => watchAbsences(done) });
-  else { toast('Sign in with your school Microsoft account in the window that just opened'); watchAbsences(done); }
+  if (r.remote) openRemoteSignin({ title: 'Sign in to Microsoft 365', note: 'This is a browser on your SchoolOS server. Sign in with your school email and password (the same as MySchool) and choose "Yes" when it asks to stay signed in. You only do this once.', onEnd: () => watchAbsences(done) });
+  else { toast('Sign in with your school email and password (same as MySchool) in the window that just opened'); watchAbsences(done); }
   ABSD = { ...(ABSD || {}), busy: true }; renderWidgets(); renderSetExtras();
 }
 document.addEventListener('click', async e => {

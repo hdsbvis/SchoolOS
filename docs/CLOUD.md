@@ -74,8 +74,9 @@ You can turn notifications on for several devices, for example your phone and yo
 
 ## Teachers' absence board
 
-Settings › Your school › Teachers' absence board › **Connect**. The SharePoint page appears inside SchoolOS:
-tap **Sign in**, sign in with your school Microsoft 365 account and answer **Yes** to "Stay signed in?".
+Settings › Your school › Teachers' absence board › **Connect**. Microsoft's sign-in page appears inside SchoolOS:
+sign in with your school email and password (the same as MySchool; Microsoft 365 checks them separately, so this
+is a second sign-in) and answer **Yes** to "Stay signed in?".
 When the table loads, the screen closes. The server then checks the board every hour on school days, shows it
 in the **Teacher absences** widget, marks your lessons in the timetable and sends a notification when one of
 your lessons has its teacher away. SchoolOS only reads the table as the page shows it; it never downloads the

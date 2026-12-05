@@ -56,9 +56,9 @@ function parseBoard(cells, now = new Date()) {
 
 // on the embedded view: catch the cells Excel Online sends while the page (re)loads
 async function readPage(client, page, timeoutMs = 45e3) {
-  const { sessionId } = await client.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 5000);
+  const { sessionId } = await client.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 15000);
   // signed in, the page holds Excel's frame; signed out, SharePoint shows "Please sign in to view this file" instead
-  const look = await client.send('Runtime.evaluate', { expression: '({ href: location.href, ready: document.readyState, frame: !!document.querySelector("iframe") })', returnByValue: true }, 5000, sessionId);
+  const look = await client.send('Runtime.evaluate', { expression: '({ href: location.href, ready: document.readyState, frame: !!document.querySelector("iframe") })', returnByValue: true }, 15000, sessionId);
   const here = look?.result?.value || {}, leave = v => { client.send('Target.detachFromTarget', { sessionId }, 3000).catch(() => {}); return v; };
   if (!ON_SHAREPOINT.test(here.href || '')) return leave(null);   // on its way somewhere else
   if (!here.frame) return leave(here.ready === 'complete' ? false : null);   // false: this is the sign-in page
@@ -79,9 +79,9 @@ async function readPage(client, page, timeoutMs = 45e3) {
     const list = parseBoard(cellsOf(body));
     if (list && (!found || list.length >= found.length)) found = list;
   });
-  await client.send('Network.enable', {}, 5000, sessionId);
-  await client.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 5000, sessionId);
-  await client.send('Page.reload', { ignoreCache: true }, 5000, sessionId);
+  await client.send('Network.enable', {}, 15000, sessionId);
+  await client.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 15000, sessionId);
+  await client.send('Page.reload', { ignoreCache: true }, 15000, sessionId);
   const end = Date.now() + timeoutMs;
   try {
     while (Date.now() < end) {
@@ -96,7 +96,10 @@ async function readPage(client, page, timeoutMs = 45e3) {
 
 /** @returns {Promise<Array<{teacher, date, lessons:[{period, course, substitute, room}]}>>} */
 async function fetchAbsences({ edge, profileDir, interactive = false, remote = null, onStatus }) {
-  return getSchoolCookies({ edge, profileDir, interactive, remote, onStatus, startUrl: BOARD, signedIn: ON_SHAREPOINT, needsSignin: MS_LOGIN, collect: readPage, timeoutMs: interactive ? undefined : 90e3 });
+  // to sign in, start at SharePoint's own sign-in address: its "Please sign in" page uses a pop-up that a
+  // streamed browser can't show. Afterwards Microsoft sends the browser on to the board.
+  const signin = new URL('/_layouts/15/Authenticate.aspx?Source=' + encodeURIComponent(BOARD), BOARD).href;
+  return getSchoolCookies({ edge, profileDir, interactive, remote, onStatus, startUrl: interactive ? signin : BOARD, signedIn: ON_SHAREPOINT, needsSignin: MS_LOGIN, collect: readPage, timeoutMs: interactive ? undefined : 90e3 });
 }
 
 module.exports = { fetchAbsences, parseBoard, cellsOf, isoDay, BOARD };

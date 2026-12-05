@@ -56,10 +56,12 @@ function remoteScreen(client, remote) {
     const pg = pages.find(p => p.targetId === target) || pages[pages.length - 1];
     if (!pg || pg.targetId === target) return;
     target = pg.targetId;
-    ({ sessionId: sid } = await client.send('Target.attachToTarget', { targetId: target, flatten: true }, 5000));
-    await client.send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 2, mobile: true }, 5000, sid).catch(() => {});
-    await client.send('Page.enable', {}, 5000, sid);
-    await client.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: VIEW.width * 2, maxHeight: VIEW.height * 2, everyNthFrame: 1 }, 5000, sid);
+    try {
+      ({ sessionId: sid } = await client.send('Target.attachToTarget', { targetId: target, flatten: true }, 15000));
+      await client.send('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 2, mobile: true }, 5000, sid).catch(() => {});
+      await client.send('Page.enable', {}, 15000, sid);
+      await client.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: VIEW.width * 2, maxHeight: VIEW.height * 2, everyNthFrame: 1 }, 15000, sid);
+    } catch (e) { target = null; sid = null; throw e; }   // a busy server can be slow to answer: try again next round
   }
   remote.input = async ev => {
     if (!sid) return;
@@ -110,7 +112,7 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
     while (Date.now() < deadline) {
       if (remote?.cancelled) throw new Error('Sign-in was cancelled.');
       const { targetInfos } = await client.send('Target.getTargets');
-      const pages = targetInfos.filter(t => t.type === 'page');
+      const pages = targetInfos.filter(t => t.type === 'page' && !/^(edge|chrome):\/\//.test(t.url));   // not the browser's own pages (sync prompts and the like)
       if (interactive && !pages.length) throw new Error('The sign-in window was closed.');
       if (screen) await screen.follow(pages).catch(() => {});
       const url = pages.map(p => p.url).find(u => signedIn.test(u)) || pages[0]?.url || '';
