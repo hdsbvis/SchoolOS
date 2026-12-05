@@ -86,6 +86,7 @@ This creates `dist\SchoolOS-Setup.exe`. Without building, you can also run the s
 | `sync.cjs` | Talks to MySchool: courses, assignments, grades, course diary, exercise details, timetable (iCal), term reports |
 | `extras.cjs` | Windows notifications, auto-update, flashcards, practice tests, wallpaper, media keys |
 | `edge-auth.cjs` | Opens the school sign-in page in Edge (DevTools protocol) and keeps the session cookies |
+| `absences.cjs` | Reads the school's "Teachers' daily absences" board (a view-only Excel sheet on SharePoint) from its embedded view |
 | `reports.cjs`, `pdftext.cjs` | Reads the term-report PDFs (interim, semester and primary layouts) |
 | `app/index.html`, `app/extras.js` | The interface (no framework) |
 | `launcher/SchoolOS.cs` | `SchoolOS.exe`: starts the server and shows the app in its own window (WebView2), with the tray icon and the mini widget |

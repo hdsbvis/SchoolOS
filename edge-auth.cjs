@@ -84,7 +84,9 @@ function remoteScreen(client, remote) {
  * @returns {Promise<Array<{name:string,value:string}>>} cookies for sms.eursc.eu
  * throws Error with .code = 'NEEDS_SIGNIN' when a silent attempt can't finish on its own
  */
-async function getSchoolCookies({ edge, profileDir, interactive = false, remote = null, timeoutMs, onStatus = () => {}, startUrl = START }) {
+// o.signedIn / o.collect let other school pages reuse this: once a page matches signedIn, collect(client, page)
+// runs and its answer (anything but null) is returned instead of the cookies.
+async function getSchoolCookies({ edge, profileDir, interactive = false, remote = null, timeoutMs, onStatus = () => {}, startUrl = START, signedIn = SIGNED_IN, collect = null, needsSignin }) {
   if (!edge) throw new Error('No browser found for signing in (Edge or Chromium).');
   fs.mkdirSync(profileDir, { recursive: true });
   const port = 9400 + Math.floor(Math.random() * 400);
@@ -104,17 +106,27 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
     client = cdp(ver.webSocketDebuggerUrl); await client.ready;
     const screen = remote && remoteScreen(client, remote);
     const deadline = Date.now() + (timeoutMs || (remote ? 10 * 60e3 : interactive ? 5 * 60e3 : 120e3));
-    let last = '';
+    let last = '', since = Date.now();
     while (Date.now() < deadline) {
       if (remote?.cancelled) throw new Error('Sign-in was cancelled.');
       const { targetInfos } = await client.send('Target.getTargets');
       const pages = targetInfos.filter(t => t.type === 'page');
       if (interactive && !pages.length) throw new Error('The sign-in window was closed.');
       if (screen) await screen.follow(pages).catch(() => {});
-      const url = pages.map(p => p.url).find(u => SIGNED_IN.test(u)) || pages[0]?.url || '';
-      if (url !== last) { last = url; onStatus(url.replace(/[?#].*$/, '')); }
+      const url = pages.map(p => p.url).find(u => signedIn.test(u)) || pages[0]?.url || '';
+      if (url !== last) { last = url; since = Date.now(); onStatus(url.replace(/[?#].*$/, '')); }
       if (interactive) for (const pg of pages.filter(p => /^https:\/\/sts\.eursc\.eu\//.test(p.url))) await tickKeepSignedIn(client, pg.targetId);
-      if (SIGNED_IN.test(url)) {
+      // a silent attempt that sits on a sign-in page won't get anywhere on its own
+      if (!interactive && needsSignin?.test(url) && Date.now() - since > 15e3) break;
+      if (signedIn.test(url) && collect) {
+        const page = pages.find(p => p.url === url);
+        const got = await collect(client, page).catch(e => { onStatus('read failed: ' + e.message); return null; });
+        if (got === false && !interactive && Date.now() - since > 5e3) break;   // collect says: this is a sign-in page
+        if (got != null && got !== false) { await cleanup(); return got; }
+        await sleep(1000);
+        continue;
+      }
+      if (signedIn.test(url)) {
         await sleep(800);
         const { cookies } = await client.send('Storage.getCookies');
         await cleanup();
@@ -122,10 +134,10 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
       }
       await sleep(700);
     }
-    const e = new Error(interactive ? 'Sign-in timed out.' : 'MySchool needs you to sign in with Microsoft again. Press "Connect MySchool" in Settings.');
+    const e = new Error(interactive ? 'Sign-in timed out.' : collect ? 'Microsoft 365 needs you to sign in again.' : 'MySchool needs you to sign in with Microsoft again. Press "Connect MySchool" in Settings.');
     e.code = 'NEEDS_SIGNIN'; e.lastUrl = last.replace(/[?#].*$/, '');
     throw e;
   } finally { await cleanup(); }
 }
 
-module.exports = { getSchoolCookies, VIEW };
+module.exports = { getSchoolCookies, VIEW, sleep };

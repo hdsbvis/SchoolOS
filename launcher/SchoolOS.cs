@@ -32,7 +32,7 @@ static class SchoolOS
 {
     public const string Url = "http://127.0.0.1:4723/";
     // Files that hold a student's SchoolOS data, carried over from an older copy that ran from another folder.
-    static readonly string[] DataFiles = { "data.json", "records.json", "state.json", "store.json", "session.json", "api.key", "login.secret" };
+    static readonly string[] DataFiles = { "data.json", "records.json", "state.json", "store.json", "session.json", "absences.json", "api.key", "login.secret" };
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
@@ -223,6 +223,7 @@ static class SchoolOS
         CopyDir(Path.Combine(from, "reports"), Path.Combine(to, "reports"));
         // the private Edge profile that keeps the MySchool sign-in ("Keep me signed in"), so the student needn't sign in again
         CopyDir(Path.Combine(from, "myschool-profile"), Path.Combine(to, "myschool-profile"));
+        CopyDir(Path.Combine(from, "absences-profile"), Path.Combine(to, "absences-profile"));
     }
 
     static void CopyDir(string src, string dstRoot)

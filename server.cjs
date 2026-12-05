@@ -63,6 +63,7 @@ async function runSync(reason, interactive = false) {
       if (!session) {
         if (interactive && CLOUD) { remote.cancelled = false; remote.last = null; }
         let cookies;
+        if (absBrowser) await absBrowser.catch(() => {});   // one browser at a time
         try { cookies = await getSchoolCookies({ edge: EDGE, profileDir: SYNC_PROFILE, interactive, remote: interactive && CLOUD ? remote : null, onStatus: u => log('  page: ' + u) }); }
         finally { if (interactive && CLOUD) remote.emit({ type: 'end' }); }
         session = await sessionFromCookies(cookies);
@@ -97,6 +98,57 @@ async function runSync(reason, interactive = false) {
   return syncing;
 }
 const stale = () => !state.lastSync || Date.now() - new Date(state.lastSync) > 20 * 3600e3;
+
+/* ---------- teachers' absences (the school's board on SharePoint, needs a Microsoft 365 sign-in) ---------- */
+const ABS = require('./absences.cjs');
+const ABS_FILE = path.join(DIR, 'absences.json'), ABS_PROFILE = path.join(DIR, 'absences-profile');
+let absBusy = null, absBrowser = null;
+const absState = () => (state.absences ||= {});
+async function refreshAbsences(reason, interactive = false) {
+  if (absBusy) return absBusy;
+  absBusy = (async () => { await null;
+    const st = absState();
+    try {
+      if (!interactive && !st.connected) return;
+      while (syncing) await syncing;   // one browser at a time (a small server has little memory)
+      log(`absences (${reason})`); st.lastTry = Date.now();
+      if (interactive && CLOUD) { remote.cancelled = false; remote.last = null; }
+      let list;
+      try { list = await (absBrowser = ABS.fetchAbsences({ edge: EDGE, profileDir: ABS_PROFILE, interactive, remote: interactive && CLOUD ? remote : null, onStatus: u => log('  page: ' + u) })); }
+      finally { absBrowser = null; if (interactive && CLOUD) remote.emit({ type: 'end' }); }
+      writeJSON(ABS_FILE, { updated: new Date().toISOString(), list });
+      Object.assign(st, { connected: true, needsSignin: false, lastError: null, updated: new Date().toISOString() });
+      notifyAbsences(list);
+      log(`absences ok: ${list.length} teachers`);
+    } catch (e) {
+      Object.assign(st, { lastError: e.message, needsSignin: e.code === 'NEEDS_SIGNIN' && !!st.connected });
+      log('absences failed: ' + e.message + (e.lastUrl ? ' (stopped at ' + e.lastUrl + ')' : ''));
+    } finally { saveState(); absBusy = null; }
+  })();
+  return absBusy;
+}
+// a notice once per lesson of yours that has a teacher away (today or later)
+function notifyAbsences(list) {
+  const st = absState(), courses = readJSON(DATA, {}).courses || {}, today = new Date().toLocaleDateString('sv');
+  const seen = new Set((st.notified || []).filter(k => k.slice(0, 10) >= today));
+  const fresh = [];
+  for (const t of list) for (const l of t.lessons) {
+    const k = `${t.date}|${l.course}|${l.period}`;
+    if (!t.date || t.date < today || !courses[l.course] || seen.has(k)) continue;
+    seen.add(k); fresh.push({ ...l, date: t.date, subject: courses[l.course].subject || l.course });
+  }
+  st.notified = [...seen].slice(-200);
+  if (!fresh.length) return;
+  const day = d => d === today ? 'today' : new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' });
+  const line = l => `${l.subject}, period ${l.period ?? '?'} ${day(l.date)}${l.substitute ? ' · substitute' : ''}${l.room ? ' · room ' + l.room : ''}`;
+  try { X.notify(fresh.length === 1 ? `Teacher absent: ${fresh[0].subject}` : `${fresh.length} of your lessons have a teacher absent`, fresh.slice(0, 4).map(line).join(' · ')); } catch (e) { log('notify failed: ' + e.message); }
+}
+// weekdays: every hour 06–18; otherwise every 4 hours 08–21 (the board for Monday goes up over the weekend)
+const absDue = () => {
+  const st = absState(), d = new Date(), h = d.getHours(), wk = d.getDay() > 0 && d.getDay() < 6;
+  if (!st.connected || st.needsSignin || absBusy || Date.now() - (st.lastTry || 0) < 20 * 60e3) return false;
+  return wk ? h >= 6 && h < 19 && Date.now() - new Date(st.updated || 0) > 55 * 60e3 : h >= 8 && h < 22 && Date.now() - new Date(st.updated || 0) > 4 * 3600e3;
+};
 
 /* ---------- AI study guides ---------- */
 const jobs = {};
@@ -432,8 +484,20 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/status') return send(res, 200, { syncing: !!syncing, syncMsg, lastSync: state.lastSync, lastError: state.lastError, hasLogin: !!state.connected, needsSignin: !!state.needsSignin, hasApiKey: fs.existsSync(API_KEY_FILE), guidesDir: CLOUD ? 'On your SchoolOS server' : GUIDES, cloud: CLOUD, claude: CLAUDE !== 'claude', cli: { state: cli.state, error: cli.error, checkedAt: cli.checkedAt }, ...X.statusInfo(), profile: { name: state.profile?.name || '', school: state.profile?.school || '', setupDone: state.profile ? !!state.profile.setupDone : !!state.connected } });
     if (p === '/api/ai/check' && req.method === 'POST') { checkCli(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') { runSync('manual'); return send(res, 202, { ok: true }); }
+    if (p === '/api/absences' && req.method === 'GET') { const st = absState(); return send(res, 200, { ...readJSON(ABS_FILE, { list: [] }), connected: !!st.connected, needsSignin: !!st.needsSignin, lastError: st.lastError || null, busy: !!absBusy }); }
+    if (p === '/api/absences/refresh' && req.method === 'POST') { refreshAbsences('manual'); return send(res, 202, { ok: true }); }
+    if (p === '/api/absences/connect' && req.method === 'POST') {
+      if (absBusy || (CLOUD && syncing)) return send(res, 409, { error: 'SchoolOS is busy right now. Try again in a minute.' });
+      refreshAbsences('connect', true); return send(res, 200, { ok: true, remote: CLOUD });
+    }
+    if (p === '/api/absences/disconnect' && req.method === 'POST') {
+      state.absences = {}; saveState();
+      try { fs.rmSync(ABS_PROFILE, { recursive: true, force: true }); fs.rmSync(ABS_FILE, { force: true }); } catch {}
+      return send(res, 200, { ok: true });
+    }
     if (p === '/api/connect' && req.method === 'POST') {
       if (syncing) return send(res, 409, { error: 'A sync is already running.' });
+      if (CLOUD && absBusy) return send(res, 409, { error: 'SchoolOS is reading the absence board. Try again in a minute.' });
       runSync('connect', true); return send(res, 200, { ok: true, remote: CLOUD });
     }
     if (p === '/api/disconnect' && req.method === 'POST') {
@@ -504,6 +568,8 @@ if (process.argv.includes('--sync-only')) {
     if (due()) setTimeout(() => runSync('startup'), 1500);
     if (!CLOUD) setTimeout(() => { if (!fs.existsSync(API_KEY_FILE)) checkCli(); }, 20e3);
     setInterval(() => { if (due()) runSync(CLOUD ? 'scheduled' : 'daily'); }, (CLOUD ? 10 : 30) * 60e3);
+    setTimeout(() => { if (absDue()) refreshAbsences('startup'); }, 60e3);
+    setInterval(() => { if (absDue()) refreshAbsences('scheduled'); }, 10 * 60e3);
     X.start();
   });
 }

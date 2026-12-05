@@ -72,6 +72,16 @@ Notifications › **Turn on**.
 
 You can turn notifications on for several devices, for example your phone and your laptop.
 
+## Teachers' absence board
+
+Settings › Your school › Teachers' absence board › **Connect**. The SharePoint page appears inside SchoolOS:
+tap **Sign in**, sign in with your school Microsoft 365 account and answer **Yes** to "Stay signed in?".
+When the table loads, the screen closes. The server then checks the board every hour on school days, shows it
+in the **Teacher absences** widget, marks your lessons in the timetable and sends a notification when one of
+your lessons has its teacher away. SchoolOS only reads the table as the page shows it; it never downloads the
+school's file. The board is the one for Luxembourg II; for another school, set `SCHOOLOS_ABSENCES_URL` to the
+"embed" link of its sheet.
+
 ## Bring your settings from the Windows app
 
 In the Windows app: Settings › Desktop, notifications & updates › Backup › **Save**. On the server:

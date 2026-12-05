@@ -11,6 +11,8 @@ docs
 !package-lock.json
 reports
 myschool-profile
+absences-profile
+absences.json
 pdf-profile
 webview
 wallpaper.*

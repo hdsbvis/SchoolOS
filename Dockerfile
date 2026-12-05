@@ -9,7 +9,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY server.cjs sync.cjs extras.cjs cloud.cjs reports.cjs pdftext.cjs edge-auth.cjs LICENSE ./
+COPY server.cjs sync.cjs extras.cjs cloud.cjs reports.cjs pdftext.cjs edge-auth.cjs absences.cjs LICENSE ./
 COPY app ./app
 
 ENV SCHOOLOS_CLOUD=1 \

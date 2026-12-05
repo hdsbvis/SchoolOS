@@ -13,6 +13,8 @@ records.json
 reports/
 profile/
 myschool-profile/
+absences-profile/
+absences.json
 pdf-profile/
 sync.log
 login.secret

@@ -59,7 +59,7 @@ window.calExtras = key => planAll().filter(s => s.date === key).map(s => `<div c
 const WIDGETS = {
   today: { n: 'Timetable', w2: true }, next: { n: 'Next lesson' }, countdown: { n: 'Next test' }, plan: { n: 'Study plan' },
   weather: { n: 'Weather' }, todo: { n: 'To-do' }, focus: { n: 'Focus' }, music: { n: 'Music' },
-  streak: { n: 'Study streak' }, goals: { n: 'Goals' }
+  streak: { n: 'Study streak' }, goals: { n: 'Goals' }, absences: { n: 'Teacher absences', w2: true }
 };
 let wEditing = false;
 const wList = () => (STORE.widgets || ['today', 'countdown', 'plan']).filter(k => WIDGETS[k]);
@@ -67,8 +67,8 @@ function nextSchoolDay() { for (let i = 0; i < 10; i++) { const k = dkey(addDays
 function lessonHTML(l) {
   const now = Date.now(), s = new Date(l.start), e = new Date(l.end), cur = s <= now && now < e;
   const test = testsOn(dkey(s)).some(a => a.course === l.course);
-  const moved = l.roomWas && l.roomWas !== l.room;
-  return `<div class="les ${e < now ? 'past' : ''} ${cur ? 'now' : ''} ${test ? 'has-test' : ''} ${moved ? 'moved' : ''}" style="${cur ? `--p:${((now - s) / (e - s) * 100).toFixed(1)}%` : ''}" data-open="lesson:${l.i}" title="${esc(subjOf(l.course) + (test ? ' · test today' : '') + (moved ? ' · room changed, was ' + l.roomWas : ''))}"><b>${esc(subjOf(l.course))}</b><span>${hm(l.start)}${l.room ? ' · ' + (moved ? '<em>' + esc(l.room) + '</em>' : esc(l.room)) : ''}</span></div>`;
+  const moved = l.roomWas && l.roomWas !== l.room, away = absentFor(l);
+  return `<div class="les ${e < now ? 'past' : ''} ${cur ? 'now' : ''} ${test ? 'has-test' : ''} ${moved ? 'moved' : ''} ${away ? 'away' : ''}" style="${cur ? `--p:${((now - s) / (e - s) * 100).toFixed(1)}%` : ''}" data-open="lesson:${l.i}" title="${esc(subjOf(l.course) + (test ? ' · test today' : '') + (moved ? ' · room changed, was ' + l.roomWas : '') + (away ? ' · teacher absent (absence board)' : ''))}"><b>${esc(subjOf(l.course))}</b><span>${hm(l.start)}${l.room ? ' · ' + (moved ? '<em>' + esc(l.room) + '</em>' : esc(l.room)) : ''}${away ? ' · <b class="away-tag">teacher away</b>' : ''}</span></div>`;
 }
 // lessons that disappeared from the timetable since the last sync (cancelled)
 const cancelledOn = k => (D.cancelled || []).filter(c => dkey(new Date(c.start)) === k);
@@ -125,8 +125,80 @@ const W = {
     const G = goalRows();
     if (!G.length) return `<div class="grow sm">Set a target average for a subject and see what you need on the next test.</div><div class="wfoot"><button class="btn small" onclick="show('grades')">Set goals</button></div>`;
     return `<div class="grow goal-mini">${G.slice(0, 4).map(g => `<div data-open="s:${esc(g.s)}"><span>${esc(g.s)}</span><b class="${g.ok ? 'ok' : ''}">${g.ok ? '✓ ' + g.cur.toFixed(1) : g.r.need > MAX ? 'out of reach' : 'need ' + g.r.need.toFixed(1)}</b></div>`).join('')}</div><div class="wfoot sm">${G.filter(g => g.ok).length} of ${G.length} goals reached</div>`;
+  },
+  absences() {
+    const A = ABSD; if (!A) { loadAbsences(); return `<div class="sm">Loading…</div>`; }
+    if (!A.connected) return `<div class="grow sm">See which teachers are away, from the school's absence board. Sign in once with your school Microsoft 365 account.</div><div class="wfoot"><button class="btn small primary" data-abs="connect" ${A.busy ? 'disabled' : ''}>${A.busy ? 'Signing in…' : 'Connect'}</button></div>`;
+    const days = absDays();
+    const foot = `<div class="wfoot sm">${A.needsSignin ? '<button class="btn small" data-abs="connect">Sign in again</button>' : ''}<span>${A.busy ? 'Updating…' : A.updated ? 'Updated ' + ago(A.updated) : ''}</span><button class="btn small ghost" data-abs="refresh" title="Check the board now" ${A.busy ? 'disabled' : ''}>↻</button></div>`;
+    if (!days.length) return `<div class="grow"><div class="big" style="font-size:22px">No absences</div><div class="sm">${A.lastError && !A.list?.length ? esc(A.lastError) : 'Nobody is on the board for today or later.'}</div></div>${foot}`;
+    const { date, list } = days[0];
+    const mine = list.flatMap(t => t.lessons.filter(isMine).map(l => ({ ...l, teacher: t.teacher })));
+    const lesson = l => `<span class="abs-l ${isMine(l) ? 'mine' : ''}">P${l.period ?? '?'} ${esc(isMine(l) ? subjOf(l.course) : l.course)}${l.room ? ' · ' + esc(l.room) : ''}${l.substitute ? ' · <i>' + esc(l.substitute) + '</i>' : ''}</span>`;
+    return `<div class="sm" style="margin:-4px 0 8px">${esc(absDayLabel(date))} · ${list.length} ${list.length === 1 ? 'teacher' : 'teachers'} away${days.length > 1 ? ` · then ${esc(absDayLabel(days[1].date).toLowerCase())}` : ''}</div>
+      ${mine.length ? `<div class="abs-mine">${mine.map(l => `<div><b>${esc(subjOf(l.course))}</b> · period ${l.period ?? '?'}${l.room ? ' · ' + esc(l.room) : ''}<span>${l.substitute ? 'Substitute: ' + esc(l.substitute) : 'Teacher absent'}</span></div>`).join('')}</div>` : `<div class="sm abs-none">None of your lessons are affected.</div>`}
+      <div class="abs-list grow">${list.map(t => `<div class="abs-t ${t.lessons.some(isMine) ? 'mine' : ''}"><b>${esc(t.teacher)}</b><div>${t.lessons.length ? t.lessons.map(lesson).join('') : '<span class="abs-l">all day</span>'}</div></div>`).join('')}</div>${foot}`;
   }
 };
+
+/* ---------- teachers' absences (the school's board, read by the server) ---------- */
+var ABSD = null, absLoading = false;   // var: the timetable asks before this line runs
+const isMine = l => !!D.courses?.[l.course];
+const absDays = () => {
+  const k = dkey(today), by = {};
+  for (const t of ABSD?.list || []) if (t.date && t.date >= k) (by[t.date] ||= []).push(t);
+  return Object.keys(by).sort().map(date => ({ date, list: by[date] }));
+};
+const absDayLabel = d => d === dkey(today) ? 'Today' : d === dkey(addDays(today, 1)) ? 'Tomorrow' : fmt(d, { weekday: 'long', day: 'numeric', month: 'short' });
+// is the teacher of this lesson (from the timetable) on the board for that day?
+// when the course has more than one lesson that day, the period number picks the right one: the school's periods
+// are the distinct start times across the whole timetable, in order
+function absentFor(l) {
+  const k = dkey(new Date(l.start));
+  const hits = (ABSD?.list || []).filter(t => t.date === k).flatMap(t => t.lessons.filter(x => x.course === l.course));
+  if (!hits.length) return false;
+  const same = TT().filter(x => x.course === l.course && dkey(new Date(x.start)) === k);
+  if (same.length < 2 || hits.some(x => x.period == null)) return true;
+  const mod = t => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+  const slots = [...new Set(TT().map(x => mod(x.start)))].sort((a, b) => a - b);
+  const p = slots.indexOf(mod(l.start)) + 1;
+  return hits.some(x => x.period === p) || !same.some(x => hits.some(h => h.period === slots.indexOf(mod(x.start)) + 1));
+}
+async function loadAbsences() {
+  if (absLoading) return; absLoading = true;
+  try { ABSD = await api('/api/absences'); } catch { ABSD = ABSD || { list: [] }; } finally { absLoading = false; }
+  renderWidgets(); renderSetExtras();
+}
+let absWatch = null;
+function watchAbsences(after) {
+  clearInterval(absWatch);
+  absWatch = setInterval(async () => {
+    await loadAbsences();
+    if (ABSD?.busy) return;
+    clearInterval(absWatch); after?.();
+  }, 3000);
+}
+async function connectAbsences() {
+  const r = await api('/api/absences/connect', {}); if (r.error) return toast(r.error);
+  const done = () => {
+    if (ABSD?.connected && !ABSD.lastError) {
+      toast('Absence board connected ✓');
+      if (!wList().includes('absences')) setWidgets([...wList(), 'absences']);
+    } else toast('Could not connect: ' + (ABSD?.lastError || 'sign-in did not finish'));
+  };
+  if (r.remote) openRemoteSignin({ title: 'Sign in to Microsoft 365', note: 'This is a browser on your SchoolOS server. Sign in with your school Microsoft account and choose "Yes" when it asks to stay signed in.', onEnd: () => watchAbsences(done) });
+  else { toast('Sign in with your school Microsoft account in the window that just opened'); watchAbsences(done); }
+  ABSD = { ...(ABSD || {}), busy: true }; renderWidgets(); renderSetExtras();
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-abs]'); if (!b) return;
+  e.stopPropagation();
+  const k = b.dataset.abs;
+  if (k === 'connect') return connectAbsences();
+  if (k === 'refresh') { await api('/api/absences/refresh', {}); ABSD = { ...ABSD, busy: true }; renderWidgets(); renderSetExtras(); return watchAbsences(() => toast(ABSD?.lastError ? 'Could not update: ' + ABSD.lastError : 'Absences updated ✓')); }
+  if (k === 'disconnect') { if (!confirm('Disconnect the absence board? SchoolOS forgets the Microsoft 365 sign-in on ' + (CLOUD ? 'your server.' : 'this computer.'))) return; await api('/api/absences/disconnect', {}); await loadAbsences(); toast('Absence board disconnected'); }
+});
+setInterval(() => { if (document.visibilityState === 'visible') loadAbsences(); }, 10 * 60e3);
 
 /* ---------- study streak: a day counts with 10+ minutes of focus or 10+ flashcards ---------- */
 const STUDY_MIN = { focus: 10, cards: 10 };
@@ -609,6 +681,17 @@ async function checkUpdates(force) {
   if (force) toast(UPD?.available ? `SchoolOS ${UPD.latest} is available` : UPD?.error ? 'Could not check: ' + UPD.error : 'SchoolOS is up to date ✓');
   renderSetExtras();
 }
+// Settings › the absence board
+function absSettings() {
+  const A = ABSD || {};
+  const st = A.busy ? 'Working…' : !A.connected ? 'Not connected' : A.needsSignin ? 'Needs you to sign in again' : A.lastError ? 'Last check failed' : 'Connected ✓';
+  const btns = !A.connected || A.needsSignin
+    ? `<button class="btn small" data-abs="connect" ${A.busy ? 'disabled' : ''}>${A.connected ? 'Sign in' : 'Connect'}</button>`
+    : `<button class="btn small ghost" data-abs="refresh" ${A.busy ? 'disabled' : ''}>Check now</button><button class="btn small ghost" data-abs="disconnect">Disconnect</button>`;
+  return `<h4 style="margin-top:20px">Teachers' absence board</h4>
+      <div class="cz-row"><span>${st}${A.updated ? ' · updated ' + ago(A.updated) : ''}</span><span style="display:flex;gap:6px">${btns}</span></div>
+      <p class="note" style="margin-top:8px">Reads the "Teacher's daily absences" table from the school's SharePoint page and marks your lessons when the teacher is away${CLOUD ? ', with a notification' : ''}. It needs a one-time sign-in with your school Microsoft 365 account; SchoolOS never sees your password. Checked every hour on school days.</p>`;
+}
 function renderSetExtras() {
   const el = $('#setExtras'); if (!el) return;
   const seg = (k, opts) => `<div class="seg sm">${opts.map(([v, t]) => `<button data-xpk="${k}" data-xpv="${v}" class="${String(P[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
@@ -628,7 +711,7 @@ function renderSetExtras() {
       <div style="margin-top:10px"><button class="btn small" id="notifyTest">Send a test notification</button></div>
       <h4 style="margin-top:20px">Your school</h4>
       <select class="input" id="xSchool">${SCHOOLS.map(s => `<option ${mySchool().n === s.n ? 'selected' : ''}>${esc(s.n)}</option>`).join('')}</select>
-      <p class="note" style="margin-top:8px">All European Schools use the same MySchool. This sets the weather and the school name in AI prompts.</p></div>
+      <p class="note" style="margin-top:8px">All European Schools use the same MySchool. This sets the weather and the school name in AI prompts.</p>${absSettings()}</div>
     <div><h4>Updates</h4>
       <div class="cz-row"><span>Version</span><span>${esc(u.version || '…')}</span></div>
       <div class="cz-row"><span>Install updates automatically</span>${sw('autoUpdate')}</div>
@@ -722,11 +805,11 @@ async function turnOnPush() {
   } catch (e) { toast('Could not turn on notifications: ' + e.message); }
 }
 // the MySchool sign-in runs in a browser on the server; this shows its screen and sends taps and typing back
-function openRemoteSignin() {
+function openRemoteSignin(o = {}) {
   if ($('#rsi')) return;
   const el = document.createElement('div'); el.id = 'rsi';
-  el.innerHTML = `<div class="rsi-card"><div class="rsi-head"><b>Sign in to MySchool</b><button class="btn small ghost" id="rsiCancel">Cancel</button></div>
-    <p class="note">This is a browser on your SchoolOS server. Tap the fields and type like normal, and tick "Keep me signed in".</p>
+  el.innerHTML = `<div class="rsi-card"><div class="rsi-head"><b>${esc(o.title || 'Sign in to MySchool')}</b><button class="btn small ghost" id="rsiCancel">Cancel</button></div>
+    <p class="note">${esc(o.note || 'This is a browser on your SchoolOS server. Tap the fields and type like normal, and tick "Keep me signed in".')}</p>
     <div class="rsi-screen"><img id="rsiImg" alt=""><div class="rsi-wait" id="rsiWait">Starting the sign-in page…<br>This can take up to a minute.</div><input id="rsiKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type here"></div>
     <div class="rsi-keys"><button class="btn small ghost" data-k="Tab">Tab</button><button class="btn small ghost" data-k="Backspace">⌫</button><button class="btn small ghost" data-k="Enter">Enter</button><button class="btn small ghost" data-scroll="-300">▲</button><button class="btn small ghost" data-scroll="300">▼</button></div></div>`;
   document.body.appendChild(el);
@@ -741,7 +824,8 @@ function openRemoteSignin() {
       view = { w: m.w, h: m.h }; $('#rsiWait').style.display = 'none';
       img.src = 'data:image/jpeg;base64,' + m.data;
     }
-    if (m.type === 'end') { close(); refreshStatus().then(s => toast(s.lastError ? 'Sign-in did not finish: ' + s.lastError : 'Signed in ✓ Syncing…')); watchSync(); }
+    if (m.type === 'end' && o.onEnd) { close(); o.onEnd(); }
+    else if (m.type === 'end') { close(); refreshStatus().then(s => toast(s.lastError ? 'Sign-in did not finish: ' + s.lastError : 'Signed in ✓ Syncing…')); watchSync(); }
   };
   img.onclick = e => { send({ t: 'tap', ...pos(e) }); keys.focus({ preventScroll: true }); };
   img.addEventListener('wheel', e => { e.preventDefault(); send({ t: 'scroll', ...pos(e), dy: e.deltaY }); }, { passive: false });
@@ -771,6 +855,7 @@ window.openRemoteSignin = openRemoteSignin;
   applyWall(P);
   await loadStudy();
   window.onRender();
+  loadAbsences();
   // tell the student once per new version that an update is waiting
   setTimeout(async () => { await checkUpdates(false); if (UPD?.available && sessionStorage.getItem('upd') !== UPD.latest) { sessionStorage.setItem('upd', UPD.latest); toast(`SchoolOS ${UPD.latest} is available: update in Settings`); } }, 4000);
 })();

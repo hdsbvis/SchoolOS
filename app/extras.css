@@ -260,3 +260,19 @@ body{-webkit-tap-highlight-color:transparent}
   .setup{padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));overflow-y:auto}
   .su-card{padding:28px 22px 24px;border-radius:24px;max-height:100%;overflow-y:auto}
 }
+
+/* teachers' absences */
+.tt .les.away{border-color:rgba(255,170,80,.55)}
+.away-tag{color:#ffb35c;font-weight:600}
+.abs-mine{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.abs-mine>div{padding:9px 12px;border-radius:12px;background:rgba(255,170,80,.12);border:1px solid rgba(255,170,80,.35);font-size:13.5px}
+.abs-mine span{display:block;font-size:12px;opacity:.75;margin-top:2px}
+.abs-none{margin-bottom:10px}
+.abs-list{display:flex;flex-direction:column;gap:6px;max-height:230px;overflow:auto;min-height:0}
+.abs-t{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:10px;font-size:13px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}
+.abs-t b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.abs-t>div{display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0}
+.abs-l{font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.07);white-space:nowrap}
+.abs-l.mine{background:rgba(255,170,80,.2);color:#ffd2a1}
+.abs-l i{font-style:normal;opacity:.75}
+@media (max-width:600px){.abs-t{grid-template-columns:1fr;gap:4px}.abs-list{max-height:none}}
