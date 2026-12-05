@@ -18,11 +18,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SchoolOS Setup")]
 [assembly: AssemblyProduct("SchoolOS")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
 
 static class Setup
 {
-    public const string Version = "1.5.0";
+    public const string Version = "1.5.1";
     public const string AppName = "SchoolOS";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SchoolOS";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
