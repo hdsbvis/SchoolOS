@@ -55,9 +55,9 @@ jobs:
       - name: Deploy to Fly.io
         if: steps.ready.outputs.go
         run: |
-          # a token piped in from Windows PowerShell can end in a hidden carriage return
-          export FLY_API_TOKEN="$(printf %s "$FLY_API_TOKEN" | tr -d '\r\n')" FLY_APP="$(printf %s "$FLY_APP" | tr -d '\r\n ')"
-          echo "token: $(printf %s "$FLY_API_TOKEN" | wc -c) characters, starts with $(printf %s "$FLY_API_TOKEN" | cut -c1-6)"
+          # a token piped in from Windows PowerShell can start with a byte-order mark and end in a carriage return
+          clean() { printf %s "$1" | sed 's/^\xEF\xBB\xBF//' | tr -d '\r\n'; }
+          export FLY_API_TOKEN="$(clean "$FLY_API_TOKEN")" FLY_APP="$(clean "$FLY_APP" | tr -d ' ')"
           sed -i "s/^app = .*/app = \"$FLY_APP\"/" fly.toml
           if [ -n "$FLY_REGION" ]; then sed -i "s/^primary_region = .*/primary_region = \"$FLY_REGION\"/" fly.toml; fi
           flyctl deploy --remote-only --ha=false
