@@ -35,7 +35,7 @@ jobs:
   # Forks and copies without them skip this job.
   deploy:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency: { group: fly-deploy, cancel-in-progress: false }
