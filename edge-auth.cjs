@@ -111,7 +111,10 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
     let last = '', since = Date.now();
     while (Date.now() < deadline) {
       if (remote?.cancelled) throw new Error('Sign-in was cancelled.');
-      const { targetInfos } = await client.send('Target.getTargets');
+      // a small server can be too busy to answer for a while (Excel loading, swapping): wait, don't give up
+      let targetInfos;
+      try { ({ targetInfos } = await client.send('Target.getTargets', {}, 30000)); }
+      catch (e) { if (/closed/i.test(e.message)) throw e; onStatus('browser busy, waiting'); await sleep(1000); continue; }
       const pages = targetInfos.filter(t => t.type === 'page' && !/^(edge|chrome):\/\//.test(t.url));   // not the browser's own pages (sync prompts and the like)
       if (interactive && !pages.length) throw new Error('The sign-in window was closed.');
       if (screen) await screen.follow(pages).catch(() => {});

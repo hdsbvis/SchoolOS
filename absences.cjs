@@ -55,7 +55,7 @@ function parseBoard(cells, now = new Date()) {
 }
 
 // on the embedded view: catch the cells Excel Online sends while the page (re)loads
-async function readPage(client, page, timeoutMs = 45e3) {
+async function readPage(client, page, timeoutMs = 120e3) {   // generous: a small server can take a while to load Excel
   const { sessionId } = await client.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 15000);
   // signed in, the page holds Excel's frame; signed out, SharePoint shows "Please sign in to view this file" instead
   const look = await client.send('Runtime.evaluate', { expression: '({ href: location.href, ready: document.readyState, frame: !!document.querySelector("iframe") })', returnByValue: true }, 15000, sessionId);
@@ -73,7 +73,7 @@ async function readPage(client, page, timeoutMs = 45e3) {
   client.on('Network.responseReceived', (p, s) => { if (!done && mine.has(s) && CELLS.test(p.response.url)) reqs.set(p.requestId, s); });
   client.on('Network.loadingFinished', async (p, s) => {
     if (done || !reqs.has(p.requestId)) return;
-    const r = await client.send('Network.getResponseBody', { requestId: p.requestId }, 8000, reqs.get(p.requestId)).catch(() => null);
+    const r = await client.send('Network.getResponseBody', { requestId: p.requestId }, 30000, reqs.get(p.requestId)).catch(() => null);
     if (!r) return;
     const body = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
     const list = parseBoard(cellsOf(body));
@@ -87,8 +87,8 @@ async function readPage(client, page, timeoutMs = 45e3) {
     while (Date.now() < end) {
       await sleep(700);
       if (found) { await sleep(1500); return found; }   // a moment for a second, fuller block
-      const { targetInfos } = await client.send('Target.getTargets');
-      if (!targetInfos.some(t => t.targetId === page.targetId && ON_SHAREPOINT.test(t.url))) return null;   // sent to sign in
+      const targetInfos = await client.send('Target.getTargets', {}, 30000).then(r => r.targetInfos, e => { if (/closed/i.test(e.message)) throw e; return null; });
+      if (targetInfos && !targetInfos.some(t => t.targetId === page.targetId && ON_SHAREPOINT.test(t.url))) return null;   // sent to sign in
     }
     throw new Error('The absence board did not load.');
   } finally { done = true; }
