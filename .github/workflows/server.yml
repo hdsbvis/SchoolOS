@@ -2,7 +2,7 @@
 name: Server image
 on:
   push:
-    paths: ['Dockerfile', '.dockerignore', '*.cjs', 'app/**', 'package*.json', '.github/workflows/server.yml']
+    paths: ['Dockerfile', '.dockerignore', '*.cjs', 'app/**', 'package*.json', 'fly.toml', '.github/workflows/server.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -26,3 +26,35 @@ jobs:
           curl -sf -b jar http://127.0.0.1:8080/api/push/key | grep -q '"key"'
           docker exec schoolos-test chromium --headless=new --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>ok</p>' | grep -q '<p>ok</p>'
           docker logs schoolos-test
+
+  # Updates your own SchoolOS server on Fly.io after every push to main that passed the check above.
+  # Only runs where these repository secrets are set (Settings › Secrets and variables › Actions):
+  #   FLY_API_TOKEN  a deploy token: fly tokens create deploy -a <your app>
+  #   FLY_APP        your Fly app name
+  #   FLY_REGION     the region of your volume, e.g. fra (optional, default from fly.toml)
+  # Forks and copies without them skip this job.
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: { group: fly-deploy, cancel-in-progress: false }
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: ${{ secrets.FLY_APP }}
+      FLY_REGION: ${{ secrets.FLY_REGION }}
+    steps:
+      - name: Check for deploy settings
+        id: ready
+        run: |
+          if [ -n "$FLY_API_TOKEN" ] && [ -n "$FLY_APP" ]; then echo "go=1" >> "$GITHUB_OUTPUT"; else echo "No FLY_API_TOKEN / FLY_APP secrets: nothing to deploy."; fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.go
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.ready.outputs.go
+      - name: Deploy to Fly.io
+        if: steps.ready.outputs.go
+        run: |
+          sed -i "s/^app = .*/app = \"$FLY_APP\"/" fly.toml
+          if [ -n "$FLY_REGION" ]; then sed -i "s/^primary_region = .*/primary_region = \"$FLY_REGION\"/" fly.toml; fi
+          flyctl deploy --remote-only --ha=false
