@@ -88,14 +88,22 @@ function remoteScreen(client, remote) {
  */
 // o.signedIn / o.collect let other school pages reuse this: once a page matches signedIn, collect(client, page)
 // runs and its answer (anything but null) is returned instead of the cookies.
-async function getSchoolCookies({ edge, profileDir, interactive = false, remote = null, timeoutMs, onStatus = () => {}, startUrl = START, signedIn = SIGNED_IN, collect = null, needsSignin }) {
+// o.prepare(client, page) runs on a blank page before it opens startUrl (to watch the first load); it returns the
+// session it attached, which then navigates.
+async function getSchoolCookies({ edge, profileDir, interactive = false, remote = null, timeoutMs, onStatus = () => {}, startUrl = START, signedIn = SIGNED_IN, collect = null, needsSignin, prepare = null }) {
   if (!edge) throw new Error('No browser found for signing in (Edge or Chromium).');
   fs.mkdirSync(profileDir, { recursive: true });
   const port = 9400 + Math.floor(Math.random() * 400);
-  const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--disable-features=msEdgeSidebarV2'];
-  if (process.platform !== 'win32') args.push('--no-sandbox', '--disable-dev-shm-usage');   // inside a container
-  if (interactive && !remote) args.push(`--app=${startUrl}`, '--window-size=520,760');
-  else args.push('--headless=new', '--disable-gpu', `--window-size=${VIEW.width},${VIEW.height}`, startUrl);
+  const first = prepare ? 'about:blank' : startUrl;
+  const off = ['msEdgeSidebarV2'];
+  const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check'];
+  if (process.platform !== 'win32') {   // inside a container on a small server: as few processes and as little memory as possible
+    args.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-extensions', '--disable-background-networking', '--mute-audio', '--renderer-process-limit=2');
+    off.push('site-per-process', 'IsolateOrigins', 'Translate', 'MediaRouter');
+  }
+  args.push('--disable-features=' + off.join(','));
+  if (interactive && !remote) args.push(`--app=${first}`, '--window-size=520,760');
+  else args.push('--headless=new', '--disable-gpu', `--window-size=${VIEW.width},${VIEW.height}`, first);
   const proc = spawn(edge, args, { windowsHide: !interactive || !!remote, detached: false, stdio: 'ignore' });
   let client;
   let cleaned = false;
@@ -106,6 +114,18 @@ async function getSchoolCookies({ edge, profileDir, interactive = false, remote 
     for (let i = 0; i < 240 && !ver; i++) { await sleep(250); ver = await getJSON(`http://127.0.0.1:${port}/json/version`).catch(() => null); }
     if (!ver) throw new Error('The browser did not start.');
     client = cdp(ver.webSocketDebuggerUrl); await client.ready;
+    if (prepare) {
+      let pg;
+      for (let i = 0; i < 120 && !pg; i++) {
+        const r = await client.send('Target.getTargets', {}, 30000).catch(() => null);
+        const P = (r?.targetInfos || []).filter(t => t.type === 'page' && !/^(edge|chrome):\/\//.test(t.url));
+        pg = P.find(t => t.url === 'about:blank') || P[0];
+        if (!pg) await sleep(500);
+      }
+      if (!pg) throw new Error('The browser did not open a page.');
+      const sid = await prepare(client, pg);
+      await client.send('Page.navigate', { url: startUrl }, 30000, sid);
+    }
     const screen = remote && remoteScreen(client, remote);
     const deadline = Date.now() + (timeoutMs || (remote ? 10 * 60e3 : interactive ? 5 * 60e3 : 120e3));
     let last = '', since = Date.now();

@@ -54,44 +54,48 @@ function parseBoard(cells, now = new Date()) {
   return list;
 }
 
-// on the embedded view: catch the cells Excel Online sends while the page (re)loads
-async function readPage(client, page, timeoutMs = 120e3) {   // generous: a small server can take a while to load Excel
-  const { sessionId } = await client.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 15000);
-  // signed in, the page holds Excel's frame; signed out, SharePoint shows "Please sign in to view this file" instead
-  const look = await client.send('Runtime.evaluate', { expression: '({ href: location.href, ready: document.readyState, frame: !!document.querySelector("iframe") })', returnByValue: true }, 15000, sessionId);
-  const here = look?.result?.value || {}, leave = v => { client.send('Target.detachFromTarget', { sessionId }, 3000).catch(() => {}); return v; };
-  if (!ON_SHAREPOINT.test(here.href || '')) return leave(null);   // on its way somewhere else
-  if (!here.frame) return leave(here.ready === 'complete' ? false : null);   // false: this is the sign-in page
-  const mine = new Set([sessionId]), reqs = new Map(); let found = null, done = false;
-  client.on('Target.attachedToTarget', async (p, parent) => {
-    if (done || !mine.has(parent)) return;
-    const s = p.sessionId; mine.add(s);
-    await client.send('Network.enable', {}, 3000, s).catch(() => {});
-    await client.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 3000, s).catch(() => {});
-    client.send('Runtime.runIfWaitingForDebugger', {}, 3000, s).catch(() => {});
-  });
-  client.on('Network.responseReceived', (p, s) => { if (!done && mine.has(s) && CELLS.test(p.response.url)) reqs.set(p.requestId, s); });
-  client.on('Network.loadingFinished', async (p, s) => {
-    if (done || !reqs.has(p.requestId)) return;
-    const r = await client.send('Network.getResponseBody', { requestId: p.requestId }, 30000, reqs.get(p.requestId)).catch(() => null);
-    if (!r) return;
-    const body = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
-    const list = parseBoard(cellsOf(body));
-    if (list && (!found || list.length >= found.length)) found = list;
-  });
-  await client.send('Network.enable', {}, 15000, sessionId);
-  await client.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 15000, sessionId);
-  await client.send('Page.reload', { ignoreCache: true }, 15000, sessionId);
-  const end = Date.now() + timeoutMs;
-  try {
-    while (Date.now() < end) {
-      await sleep(700);
+// watches the board page from its very first load (no second load: a small server needs all its time for one) and
+// catches the cells Excel Online sends to draw the table
+function boardReader({ light = false } = {}) {
+  let found = null, sid = null;
+  const mine = new Set(), reqs = new Map();
+  // a regular check needs only the data: skip pictures and fonts. While you sign in, the page stays complete.
+  const BLOCK = ['*.png*', '*.jpg*', '*.jpeg*', '*.gif*', '*.svg*', '*.ico*', '*.woff*', '*.ttf*', '*.otf*'];
+  const watch = async (client, s) => {
+    await client.send('Network.enable', {}, 30000, s).catch(() => {});
+    if (light) await client.send('Network.setBlockedURLs', { urls: BLOCK }, 30000, s).catch(() => {});
+    await client.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, 30000, s).catch(() => {});
+  };
+  return {
+    async prepare(client, page) {
+      ({ sessionId: sid } = await client.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }, 30000));
+      mine.add(sid);
+      client.on('Target.attachedToTarget', async (p, parent) => {   // Excel's frame when it runs in its own process
+        if (!mine.has(parent)) return;
+        mine.add(p.sessionId);
+        await watch(client, p.sessionId);
+        client.send('Runtime.runIfWaitingForDebugger', {}, 30000, p.sessionId).catch(() => {});
+      });
+      client.on('Network.responseReceived', (p, s) => { if (mine.has(s) && CELLS.test(p.response.url)) reqs.set(p.requestId, s); });
+      client.on('Network.loadingFinished', async (p, s) => {
+        if (!reqs.has(p.requestId)) return;
+        const r = await client.send('Network.getResponseBody', { requestId: p.requestId }, 60000, reqs.get(p.requestId)).catch(() => null);
+        if (!r) return;
+        const list = parseBoard(cellsOf(r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body));
+        if (list && (!found || list.length >= found.length)) found = list;
+      });
+      await watch(client, sid);
+      return sid;
+    },
+    // null: not yet · false: SharePoint's "Please sign in to view this file" page · a list: done
+    async collect(client) {
       if (found) { await sleep(1500); return found; }   // a moment for a second, fuller block
-      const targetInfos = await client.send('Target.getTargets', {}, 30000).then(r => r.targetInfos, e => { if (/closed/i.test(e.message)) throw e; return null; });
-      if (targetInfos && !targetInfos.some(t => t.targetId === page.targetId && ON_SHAREPOINT.test(t.url))) return null;   // sent to sign in
-    }
-    throw new Error('The absence board did not load.');
-  } finally { done = true; }
+      const look = await client.send('Runtime.evaluate', { expression: '({ href: location.href, ready: document.readyState, frame: !!document.querySelector("iframe") })', returnByValue: true }, 30000, sid).catch(() => null);
+      const here = look?.result?.value;
+      if (here && ON_SHAREPOINT.test(here.href) && !/Authenticate\.aspx/i.test(here.href) && here.ready === 'complete' && !here.frame) return false;
+      return null;
+    },
+  };
 }
 
 /** @returns {Promise<Array<{teacher, date, lessons:[{period, course, substitute, room}]}>>} */
@@ -99,7 +103,8 @@ async function fetchAbsences({ edge, profileDir, interactive = false, remote = n
   // to sign in, start at SharePoint's own sign-in address: its "Please sign in" page uses a pop-up that a
   // streamed browser can't show. Afterwards Microsoft sends the browser on to the board.
   const signin = new URL('/_layouts/15/Authenticate.aspx?Source=' + encodeURIComponent(BOARD), BOARD).href;
-  return getSchoolCookies({ edge, profileDir, interactive, remote, onStatus, startUrl: interactive ? signin : BOARD, signedIn: ON_SHAREPOINT, needsSignin: MS_LOGIN, collect: readPage, timeoutMs: interactive ? undefined : 90e3 });
+  const r = boardReader({ light: !interactive });
+  return getSchoolCookies({ edge, profileDir, interactive, remote, onStatus, startUrl: interactive ? signin : BOARD, signedIn: ON_SHAREPOINT, needsSignin: MS_LOGIN, prepare: r.prepare, collect: r.collect, timeoutMs: interactive ? undefined : 4 * 60e3 });
 }
 
 module.exports = { fetchAbsences, parseBoard, cellsOf, isoDay, BOARD };
